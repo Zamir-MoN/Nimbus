@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-primary: #0B0D12;
+  --bg-secondary: #11151D;
+  --bg-card: #151A23;
+  --bg-elevated: #1B222D;
+  --text-primary: #F1F4F9;
+  --text-secondary: #929BAA;
+  --text-muted: #657080;
+  --accent-primary: #8B9CFB;
+  --accent-secondary: #7DD3C7;
+  --status-success: #55C995;
+  --status-warning: #E8B66D;
+  --status-danger: #E87979;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+}
+
+[data-accent='teal'] {
+  --accent-primary: #7DD3C7;
+  --accent-secondary: #8B9CFB;
+}
+
+[data-accent='emerald'] {
+  --accent-primary: #55C995;
+  --accent-secondary: #7DD3C7;
+}
+
+[data-accent='amber'] {
+  --accent-primary: #E8B66D;
+  --accent-secondary: #8B9CFB;
+}
+
+[data-theme='midnight'] {
+  --bg-primary: #07090D;
+  --bg-secondary: #0D1017;
+  --bg-card: #121620;
+  --bg-elevated: #171D29;
+}
+
+html,
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Custom minimal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.nimbus-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  transition: border-color 180ms ease, transform 180ms ease;
+}
+
+.nimbus-card:hover {
+  border-color: rgba(255, 255, 255, 0.13);
+}
+
+.nimbus-input {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 0.5rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.nimbus-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(139, 156, 251, 0.15);
+}

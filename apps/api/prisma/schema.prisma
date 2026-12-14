@@ -1,0 +1,195 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String
+  passwordHash        String
+  totpEnabled         Boolean   @default(false)
+  totpSecretEncrypted String?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions       Session[]
+  toolExecutions ToolExecution[]
+  settings       AppSetting?
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  csrfToken  String
+  userAgent  String?
+  ipAddress  String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model WhatsAppAccount {
+  id                   String    @id @default(cuid())
+  name                 String
+  label                String    @default("Personal")
+  phoneNumber          String?
+  status               String    @default("disconnected")
+  sessionDirName       String    @unique
+  encryptedAuthMeta    String?
+  lastConnectedAt      DateTime?
+  lastError            String?
+  qrCodeDataUrl        String?
+  qrExpiresAt          DateTime?
+  isActive             Boolean   @default(true)
+  autoReconnect        Boolean   @default(true)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  chats    WhatsAppChat[]
+  messages WhatsAppMessage[]
+
+  @@index([status])
+}
+
+model WhatsAppChat {
+  id               String    @id @default(cuid())
+  accountId        String
+  jid              String
+  name             String
+  isGroup          Boolean   @default(false)
+  unreadCount      Int       @default(0)
+  lastMessageText  String?
+  lastMessageAt    DateTime?
+  avatarUrl        String?
+  participantCount Int?
+  updatedAt        DateTime  @updatedAt
+
+  account WhatsAppAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, jid])
+  @@index([accountId, lastMessageAt])
+}
+
+model WhatsAppMessage {
+  id             String   @id @default(cuid())
+  accountId      String
+  chatJid        String
+  messageId      String
+  fromMe         Boolean  @default(false)
+  senderName     String?
+  senderJid      String?
+  type           String   @default("text")
+  body           String?
+  mediaMimeType  String?
+  mediaFileName  String?
+  mediaSizeBytes Int?
+  mediaUrl       String?
+  timestamp      DateTime
+  status         String   @default("sent")
+  createdAt      DateTime @default(now())
+
+  account WhatsAppAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, messageId])
+  @@index([accountId, chatJid, timestamp])
+}
+
+model ToolRegistry {
+  id                     String   @id
+  name                   String
+  description            String
+  icon                   String
+  category               String
+  runsOn                 String
+  enabled                Boolean  @default(true)
+  requiresPermissionNote String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model ToolExecution {
+  id           String   @id @default(cuid())
+  userId       String
+  toolId       String
+  status       String
+  inputSummary String
+  durationMs   Int
+  outputJson   Json?
+  error        String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([toolId, createdAt])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  category  String
+  severity  String   @default("info")
+  action    String
+  message   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([category, createdAt])
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  title     String
+  message   String
+  severity  String   @default("info")
+  category  String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([read, createdAt])
+}
+
+model AppSetting {
+  id                      String   @id @default(cuid())
+  userId                  String   @unique
+  theme                   String   @default("dark")
+  accentColor             String   @default("indigo")
+  animationsEnabled       Boolean  @default(true)
+  reducedMotion           Boolean  @default(false)
+  notificationsEnabled    Boolean  @default(true)
+  notifyWhatsAppEvents    Boolean  @default(true)
+  notifyServerAlerts      Boolean  @default(true)
+  notifyAuthEvents        Boolean  @default(true)
+  sidebarCollapsedDefault Boolean  @default(false)
+  updatedAt               DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ServerConfig {
+  id                 String    @id @default(cuid())
+  name               String
+  host               String
+  port               Int       @default(22)
+  agentUrl           String?
+  encryptedSecret    String?
+  isPrimary          Boolean   @default(false)
+  lastCheckedAt      DateTime?
+  lastStatus         String    @default("online")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}

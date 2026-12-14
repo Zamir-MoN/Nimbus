@@ -1,0 +1,26 @@
+{
+  "name": "nimbus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NIMBUS — Private Personal Control Centre & Modular Toolbox",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,api,worker -c cyan,green,magenta \"npm run dev -w @nimbus/web\" \"npm run dev -w @nimbus/api\" \"npm run dev -w @nimbus/worker\"",
+    "build": "npm run build -w @nimbus/shared && npm run build -w @nimbus/api && npm run build -w @nimbus/worker && npm run build -w @nimbus/web",
+    "test": "npm run test -w @nimbus/shared && npm run test -w @nimbus/api && npm run test -w @nimbus/worker",
+    "lint": "npm run lint -w @nimbus/web && npm run lint -w @nimbus/api && npm run lint -w @nimbus/worker",
+    "db:generate": "npm run db:generate -w @nimbus/api",
+    "db:migrate": "npm run db:migrate -w @nimbus/api",
+    "db:seed": "npm run db:seed -w @nimbus/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
