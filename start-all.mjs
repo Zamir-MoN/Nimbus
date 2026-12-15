@@ -14,7 +14,9 @@ let migrated = false;
 for (let attempt = 1; attempt <= 5; attempt++) {
   try {
     console.log(`[NIMBUS] Running database migrations (attempt ${attempt}/5)...`);
-    execSync('npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma', { stdio: 'inherit' });
+    execSync('node ./node_modules/prisma/build/index.js migrate deploy --schema=apps/api/prisma/schema.prisma', {
+      stdio: 'inherit',
+    });
     migrated = true;
     break;
   } catch (err) {
@@ -33,7 +35,7 @@ if (!migrated) {
 // 2. Run idempotent seed
 try {
   console.log('[NIMBUS] Seeding database (if needed)...');
-  execSync('npx tsx apps/api/prisma/seed.ts', { stdio: 'inherit' });
+  execSync('node ./node_modules/tsx/dist/cli.mjs apps/api/prisma/seed.ts', { stdio: 'inherit' });
 } catch (err) {
   console.warn('[NIMBUS] Seed warning (continuing startup):', err instanceof Error ? err.message : String(err));
 }
