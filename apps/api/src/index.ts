@@ -29,6 +29,9 @@ const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
 if (process.env.RAILWAY_PUBLIC_DOMAIN) {
   allowedOrigins.push(`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`);
 }
+if (!allowedOrigins.includes('https://nimbus-gamma-three.vercel.app')) {
+  allowedOrigins.push('https://nimbus-gamma-three.vercel.app');
+}
 app.use(
   cors({
     origin: (origin, callback) => {
