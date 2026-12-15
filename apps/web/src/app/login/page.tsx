@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, Mail, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
-import { apiFetch, ApiError } from '@/lib/api';
+import { apiFetch, ApiError, setCsrfToken } from '@/lib/api';
 import { useNimbus } from '@/components/providers/Providers';
 import { usePageEntrance } from '@/lib/gsap';
 import { NimbusLogo } from '@/components/brand/NimbusLogo';
@@ -34,20 +34,25 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      const res = await apiFetch<{ requiresTotp?: boolean; user?: unknown }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: email.trim(),
-          password,
-          ...(requiresTotp && totpCode ? { totpCode: totpCode.trim() } : {}),
-        }),
-      });
+      const res = await apiFetch<{ requiresTotp?: boolean; user?: unknown; csrfToken?: string }>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+            ...(requiresTotp && totpCode ? { totpCode: totpCode.trim() } : {}),
+          }),
+        },
+      );
 
       if (res.requiresTotp) {
         setRequiresTotp(true);
         setSubmitting(false);
         return;
       }
+
+      if (res.csrfToken) setCsrfToken(res.csrfToken);
 
       await refetchAuth();
       router.replace('/');

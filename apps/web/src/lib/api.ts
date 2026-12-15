@@ -4,6 +4,12 @@ const API_BASE =
     ? ''
     : 'http://localhost:4000');
 
+let memoryCsrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null) {
+  memoryCsrfToken = token;
+}
+
 function getCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
@@ -32,7 +38,7 @@ export async function apiFetch<T>(
   }
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    const csrf = getCookie('nimbus_csrf');
+    const csrf = memoryCsrfToken || getCookie('nimbus_csrf');
     if (csrf) {
       headers.set('x-csrf-token', csrf);
     }

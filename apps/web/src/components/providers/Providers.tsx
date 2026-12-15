@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AppSettingsDTO, AuthUserDTO, WsEventType } from '@nimbus/shared';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, setCsrfToken } from '@/lib/api';
 import { useNimbusWebSocket } from '@/lib/ws';
 
 interface NimbusContextValue {
@@ -33,7 +33,11 @@ function NimbusStateProvider({ children }: { children: React.ReactNode }) {
 
   const authQuery = useQuery({
     queryKey: ['auth', 'me'],
-    queryFn: () => apiFetch<{ user: AuthUserDTO }>('/api/auth/me'),
+    queryFn: async () => {
+      const res = await apiFetch<{ user: AuthUserDTO; csrfToken?: string }>('/api/auth/me');
+      if (res.csrfToken) setCsrfToken(res.csrfToken);
+      return res;
+    },
     retry: false,
     staleTime: 60_000,
   });
