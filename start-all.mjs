@@ -4,13 +4,41 @@ import { spawn, execSync } from 'node:child_process';
 
 const PORT = Number(process.env.PORT) || 8080;
 
-// 1. Run Prisma migrations & idempotent seed on startup
-console.log('[NIMBUS] Running database migrations...');
-execSync('npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma', { stdio: 'inherit' });
-console.log('[NIMBUS] Seeding database (if needed)...');
-execSync('npm run db:seed', { stdio: 'inherit' });
+if (!process.env.DATABASE_URL) {
+  console.error('[NIMBUS] ERROR: DATABASE_URL is not set! Add a PostgreSQL database in Railway and set DATABASE_URL=${{Postgres.DATABASE_URL}}');
+  process.exit(1);
+}
 
-// 2. Start API (4000), Worker (4001), and Web (3000)
+// 1. Run Prisma migrations with retries (in case Postgres is still starting)
+let migrated = false;
+for (let attempt = 1; attempt <= 5; attempt++) {
+  try {
+    console.log(`[NIMBUS] Running database migrations (attempt ${attempt}/5)...`);
+    execSync('npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma', { stdio: 'inherit' });
+    migrated = true;
+    break;
+  } catch (err) {
+    console.warn(`[NIMBUS] Migration attempt ${attempt} failed, retrying in 4s...`);
+    if (attempt < 5) {
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
+}
+
+if (!migrated) {
+  console.error('[NIMBUS] ERROR: Could not connect to PostgreSQL to run migrations. Check DATABASE_URL.');
+  process.exit(1);
+}
+
+// 2. Run idempotent seed
+try {
+  console.log('[NIMBUS] Seeding database (if needed)...');
+  execSync('npx tsx apps/api/prisma/seed.ts', { stdio: 'inherit' });
+} catch (err) {
+  console.warn('[NIMBUS] Seed warning (continuing startup):', err instanceof Error ? err.message : String(err));
+}
+
+// 3. Start API (4000), Worker (4001), and Web (3000)
 const childEnv = {
   ...process.env,
   API_PORT: '4000',
@@ -28,7 +56,7 @@ const webProc = spawn('node', ['apps/web/.next/standalone/apps/web/server.js'], 
   stdio: 'inherit',
 });
 
-// 3. Unified reverse proxy on PORT (8080)
+// 4. Unified reverse proxy on PORT (8080)
 function targetForPath(url = '/') {
   if (url.startsWith('/api') || url.startsWith('/ws') || url === '/health') {
     return { host: '127.0.0.1', port: 4000 };
