@@ -179,8 +179,8 @@ export default function OverviewPage() {
           <div className="grid grid-cols-1 gap-2">
             {[
               { label: 'Manage WhatsApp Accounts', href: '/whatsapp', sub: 'QR pairing & chats' },
-              { label: 'DNS & SSL Diagnostics', href: '/tools/site-diagnostics', sub: 'Inspect domain health' },
-              { label: 'JSON Formatter & JWT', href: '/tools/json-formatter', sub: 'Developer utilities' },
+              { label: 'Subdomain Finder (CT Logs)', href: '/tools/ct-subdomains', sub: 'Inspect public subdomains' },
+              { label: 'Public OSINT Lookup', href: '/tools/rdap-domain', sub: 'RDAP, subdomains & IP intel' },
               { label: 'View Server Logs', href: '/server', sub: 'Metrics & services' },
             ].map((action) => (
               <Link

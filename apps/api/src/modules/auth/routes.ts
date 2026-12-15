@@ -248,7 +248,7 @@ router.delete('/sessions/:id', requireAuth, requireCsrf, async (req: Authenticat
   try {
     await prisma.session.deleteMany({
       where: {
-        id: req.params.id,
+        id: String(req.params.id),
         userId: req.auth!.userId,
       },
     });

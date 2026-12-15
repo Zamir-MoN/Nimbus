@@ -17,12 +17,12 @@ export const totpVerifySchema = z.object({
 
 export const createWhatsAppAccountSchema = z.object({
   name: z.string().trim().min(1, 'Account name is required').max(64),
-  label: z.string().trim().min(1, 'Label is required').max(32),
+  label: z.string().trim().min(1, 'Label is required').max(64),
 });
 
 export const updateWhatsAppAccountSchema = z.object({
   name: z.string().trim().min(1).max(64).optional(),
-  label: z.string().trim().min(1).max(32).optional(),
+  label: z.string().trim().min(1).max(64).optional(),
 });
 
 export const sendWhatsAppMessageSchema = z.object({

@@ -40,7 +40,7 @@ app.use(
 );
 
 app.use(cookieParser());
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // Health check for Railway
 app.get('/health', async (_req, res) => {

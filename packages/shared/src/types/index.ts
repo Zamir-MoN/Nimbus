@@ -57,7 +57,7 @@ export interface WhatsAppMessageDTO {
   status: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
 }
 
-export type ToolCategory = 'network' | 'developer' | 'security' | 'files';
+export type ToolCategory = 'files' | 'osint';
 
 export interface ToolDefinitionDTO {
   id: string;

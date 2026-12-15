@@ -63,6 +63,11 @@ async function main() {
       },
     });
   }
+  await prisma.toolRegistry.deleteMany({
+    where: {
+      id: { notIn: DEFAULT_TOOL_DEFINITIONS.map((t) => t.id) },
+    },
+  });
   console.log(`[Seed] Synced ${DEFAULT_TOOL_DEFINITIONS.length} tools to ToolRegistry`);
 
   const existingPrimaryServer = await prisma.serverConfig.findFirst({

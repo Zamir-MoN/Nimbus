@@ -7,6 +7,7 @@ export interface ProviderChatPayload {
   unreadCount?: number;
   lastMessageText?: string | null;
   lastMessageAt?: string | null;
+  avatarUrl?: string | null;
   participantCount?: number;
 }
 
@@ -27,6 +28,12 @@ export interface ProviderMessagePayload {
   status: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
 }
 
+export interface ProviderContactPayload {
+  jid: string;
+  lid?: string | null;
+  name: string;
+}
+
 export interface ProviderEventCallbacks {
   onStatus: (event: {
     status: WhatsAppConnectionStatus;
@@ -36,7 +43,11 @@ export interface ProviderEventCallbacks {
     lastError?: string | null;
   }) => Promise<void>;
   onChats: (chats: ProviderChatPayload[]) => Promise<void>;
+  onContacts: (contacts: ProviderContactPayload[]) => Promise<void>;
   onMessage: (message: ProviderMessagePayload) => Promise<void>;
+  onMessageStatus: (
+    updates: Array<{ messageId: string; status: 'sent' | 'delivered' | 'read' }>,
+  ) => Promise<void>;
 }
 
 /**
@@ -49,5 +60,12 @@ export interface WhatsAppProviderAdapter {
   reconnect(): Promise<void>;
   destroySession(): Promise<void>;
   sendTextMessage(chatJid: string, text: string): Promise<{ messageId: string }>;
+  sendMediaMessage(params: {
+    chatJid: string;
+    buffer: Buffer;
+    mimeType: string;
+    fileName?: string;
+    caption?: string;
+  }): Promise<{ messageId: string }>;
   getStatus(): WhatsAppConnectionStatus;
 }

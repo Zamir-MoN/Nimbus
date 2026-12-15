@@ -5,53 +5,43 @@ import { recordActivity } from '../../lib/activity.js';
 import { type AuthenticatedRequest, requireAuth, requireCsrf } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/error.js';
 import {
-  runDnsLookup,
-  runHttpHeaders,
-  runPing,
-  runPublicIp,
-  runSslCheck,
-  runTraceroute,
-  runUptimeCheck,
-} from './handlers/network.js';
-import {
-  runBase64Codec,
-  runHashGenerator,
-  runJsonFormatter,
-  runJwtInspector,
-  runRegexTester,
-  runTimestampConverter,
-  runUrlCodec,
-  runUuidGenerator,
-} from './handlers/developer.js';
-import {
-  runSecurityHeaders,
-  runSiteDiagnostics,
-  runSslConfig,
-} from './handlers/security.js';
+  runCryptoOsint,
+  runCtSubdomains,
+  runDorkBuilder,
+  runEmailOsint,
+  runGeoOsint,
+  runIpIntel,
+  runMacVendor,
+  runOsintLibrary,
+  runPhoneOsint,
+  runRdapDomain,
+  runRobotsInspector,
+  runThreatHash,
+  runUrlUnshorten,
+  runUsernameOsint,
+  runWaybackLookup,
+} from './handlers/osint.js';
 
 const router = Router();
 
 type ToolHandler = (input: Record<string, unknown>) => Promise<unknown> | unknown;
 
 const TOOL_HANDLERS: Record<string, ToolHandler> = {
-  'dns-lookup': runDnsLookup,
-  ping: runPing,
-  traceroute: runTraceroute,
-  'public-ip': runPublicIp,
-  'http-headers': runHttpHeaders,
-  'ssl-check': runSslCheck,
-  'uptime-check': runUptimeCheck,
-  'json-formatter': runJsonFormatter,
-  base64: runBase64Codec,
-  'url-codec': runUrlCodec,
-  'hash-generator': runHashGenerator,
-  'jwt-inspector': runJwtInspector,
-  'uuid-generator': runUuidGenerator,
-  'timestamp-converter': runTimestampConverter,
-  'regex-tester': runRegexTester,
-  'security-headers': runSecurityHeaders,
-  'ssl-config': runSslConfig,
-  'site-diagnostics': runSiteDiagnostics,
+  'rdap-domain': runRdapDomain,
+  'ip-intel': runIpIntel,
+  'ct-subdomains': runCtSubdomains,
+  'email-osint': runEmailOsint,
+  'username-osint': runUsernameOsint,
+  'robots-inspector': runRobotsInspector,
+  'wayback-lookup': runWaybackLookup,
+  'mac-vendor': runMacVendor,
+  'phone-osint': runPhoneOsint,
+  'crypto-osint': runCryptoOsint,
+  'threat-hash': runThreatHash,
+  'url-unshorten': runUrlUnshorten,
+  'geo-osint': runGeoOsint,
+  'dork-builder': runDorkBuilder,
+  'osint-library': runOsintLibrary,
 };
 
 router.get('/', requireAuth, async (_req, res, next) => {

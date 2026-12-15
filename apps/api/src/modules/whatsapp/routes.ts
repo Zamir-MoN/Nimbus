@@ -32,9 +32,16 @@ async function callWorker(path: string, method: string, body?: unknown) {
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
+    let message = text;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed?.error) message = parsed.error;
+    } catch {
+      // keep raw text
+    }
     throw new AppError(
       res.status >= 400 && res.status < 500 ? res.status : 502,
-      text || `WhatsApp worker returned ${res.status}`,
+      message || `WhatsApp worker returned ${res.status}`,
     );
   }
   return res.json().catch(() => ({}));
@@ -152,7 +159,7 @@ router.delete('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) 
 
     await callWorker(`/internal/accounts/${existing.id}/remove`, 'POST', {
       sessionDirName: existing.sessionDirName,
-    }).catch(() => {});
+    }).catch(() => { });
 
     await prisma.whatsAppAccount.delete({ where: { id: existing.id } });
 
@@ -237,12 +244,12 @@ router.get('/accounts/:id/chats', requireAuth, async (req, res, next) => {
         accountId: req.params.id,
         ...(search
           ? {
-              OR: [
-                { name: { contains: search, mode: 'insensitive' } },
-                { jid: { contains: search, mode: 'insensitive' } },
-                { lastMessageText: { contains: search, mode: 'insensitive' } },
-              ],
-            }
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { jid: { contains: search, mode: 'insensitive' } },
+              { lastMessageText: { contains: search, mode: 'insensitive' } },
+            ],
+          }
           : {}),
       },
       orderBy: [{ lastMessageAt: 'desc' }, { updatedAt: 'desc' }],
@@ -283,7 +290,7 @@ router.get('/accounts/:id/chats/:chatJid/messages', requireAuth, async (req, res
         where: { accountId: req.params.id, jid: chatJid, unreadCount: { gt: 0 } },
         data: { unreadCount: 0 },
       })
-      .catch(() => {});
+      .catch(() => { });
 
     res.json({
       messages: messages.reverse().map((m) => ({
@@ -307,6 +314,85 @@ router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, nex
     const parsed = sendWhatsAppMessageSchema.parse(req.body);
     const result = await callWorker(`/internal/accounts/${account.id}/send`, 'POST', parsed);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/send-media', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.whatsAppAccount.findUnique({ where: { id: req.params.id } });
+    if (!account) throw new AppError(404, 'WhatsApp account not found');
+    if (account.status !== 'connected') {
+      throw new AppError(409, 'WhatsApp account is not connected');
+    }
+
+    const { chatJid, base64, mimeType, fileName, caption } = req.body as {
+      chatJid: string;
+      base64: string;
+      mimeType: string;
+      fileName?: string;
+      caption?: string;
+    };
+    if (!chatJid || !base64 || !mimeType) {
+      throw new AppError(400, 'chatJid, base64, and mimeType are required');
+    }
+
+    const result = await callWorker(`/internal/accounts/${account.id}/send-media`, 'POST', {
+      chatJid,
+      base64,
+      mimeType,
+      fileName,
+      caption,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/chats/new', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.whatsAppAccount.findUnique({ where: { id: req.params.id } });
+    if (!account) throw new AppError(404, 'WhatsApp account not found');
+
+    const rawPhone = String(req.body?.phone || '').replace(/\D/g, '');
+    const customName = String(req.body?.name || '').trim();
+    if (rawPhone.length < 7 || rawPhone.length > 16) {
+      throw new AppError(400, 'Enter a valid phone number with country code (digits only)');
+    }
+
+    const jid = `${rawPhone}@s.whatsapp.net`;
+    const chat = await prisma.whatsAppChat.upsert({
+      where: { accountId_jid: { accountId: account.id, jid } },
+      update: customName ? { name: customName } : {},
+      create: {
+        accountId: account.id,
+        jid,
+        name: customName || `+${rawPhone}`,
+        isGroup: false,
+      },
+    });
+
+    res.json({
+      chat: {
+        ...chat,
+        lastMessageAt: chat.lastMessageAt?.toISOString() ?? null,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/chats/:chatJid/read', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const chatJid = decodeURIComponent(req.params.chatJid);
+    await prisma.whatsAppChat.updateMany({
+      where: { accountId: req.params.id, jid: chatJid },
+      data: { unreadCount: 0 },
+    });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -399,31 +485,65 @@ router.post('/internal/events/chats', requireWorkerSecret, async (req, res, next
         unreadCount?: number;
         lastMessageText?: string | null;
         lastMessageAt?: string | null;
+        avatarUrl?: string | null;
         participantCount?: number;
       }>;
     };
 
     for (const chat of chats) {
+      const existing = await prisma.whatsAppChat.findUnique({
+        where: { accountId_jid: { accountId, jid: chat.jid } },
+        select: { name: true },
+      });
+      const incomingIsNumericOnly = /^\+?\d+$/.test(chat.name);
+      const existingIsNamed = existing && !/^\+?\d+$/.test(existing.name);
+      const resolvedName = existingIsNamed && incomingIsNumericOnly ? existing.name : chat.name;
+
       await prisma.whatsAppChat.upsert({
         where: { accountId_jid: { accountId, jid: chat.jid } },
         update: {
-          name: chat.name,
+          name: resolvedName,
           isGroup: chat.isGroup,
           ...(chat.unreadCount !== undefined ? { unreadCount: chat.unreadCount } : {}),
           ...(chat.lastMessageText !== undefined ? { lastMessageText: chat.lastMessageText } : {}),
           ...(chat.lastMessageAt ? { lastMessageAt: new Date(chat.lastMessageAt) } : {}),
+          ...(chat.avatarUrl !== undefined ? { avatarUrl: chat.avatarUrl } : {}),
           ...(chat.participantCount !== undefined ? { participantCount: chat.participantCount } : {}),
         },
         create: {
           accountId,
           jid: chat.jid,
-          name: chat.name,
+          name: resolvedName,
           isGroup: chat.isGroup,
           unreadCount: chat.unreadCount ?? 0,
           lastMessageText: chat.lastMessageText ?? null,
           lastMessageAt: chat.lastMessageAt ? new Date(chat.lastMessageAt) : null,
+          avatarUrl: chat.avatarUrl ?? null,
           participantCount: chat.participantCount ?? null,
         },
+      });
+    }
+
+    wsHub.broadcast('whatsapp:chats_updated', { accountId });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/internal/events/contacts', requireWorkerSecret, async (req, res, next) => {
+  try {
+    const { accountId, contacts } = req.body as {
+      accountId: string;
+      contacts: Array<{ jid: string; lid?: string | null; name: string }>;
+    };
+
+    for (const contact of contacts) {
+      if (!contact.name || /^\+?\d+$/.test(contact.name)) continue;
+      const targets = [contact.jid, ...(contact.lid ? [contact.lid] : [])];
+      await prisma.whatsAppChat.updateMany({
+        where: { accountId, jid: { in: targets } },
+        data: { name: contact.name },
       });
     }
 
@@ -486,6 +606,41 @@ router.post('/internal/events/message', requireWorkerSecret, async (req, res, ne
       timestamp: saved.timestamp.toISOString(),
     });
 
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const STATUS_RANK: Record<string, number> = {
+  pending: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+};
+
+router.post('/internal/events/message-status', requireWorkerSecret, async (req, res, next) => {
+  try {
+    const { accountId, updates } = req.body as {
+      accountId: string;
+      updates: Array<{ messageId: string; status: 'sent' | 'delivered' | 'read' }>;
+    };
+
+    for (const u of updates) {
+      const existing = await prisma.whatsAppMessage.findUnique({
+        where: { accountId_messageId: { accountId, messageId: u.messageId } },
+        select: { id: true, status: true },
+      });
+      if (!existing) continue;
+      if ((STATUS_RANK[u.status] ?? 0) <= (STATUS_RANK[existing.status] ?? 0)) continue;
+
+      await prisma.whatsAppMessage.update({
+        where: { id: existing.id },
+        data: { status: u.status },
+      });
+    }
+
+    wsHub.broadcast('whatsapp:message', { accountId });
     res.json({ ok: true });
   } catch (err) {
     next(err);

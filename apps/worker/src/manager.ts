@@ -25,8 +25,14 @@ export class AccountConnectionManager {
       onChats: async (chats) => {
         await postToApi('/internal/events/chats', { accountId, chats });
       },
+      onContacts: async (contacts) => {
+        await postToApi('/internal/events/contacts', { accountId, contacts });
+      },
       onMessage: async (message) => {
         await postToApi('/internal/events/message', { accountId, ...message });
+      },
+      onMessageStatus: async (updates) => {
+        await postToApi('/internal/events/message-status', { accountId, updates });
       },
     });
   }
@@ -73,6 +79,24 @@ export class AccountConnectionManager {
     return adapter.sendTextMessage(chatJid, text);
   }
 
+  async sendMediaMessage(
+    accountId: string,
+    params: { chatJid: string; base64: string; mimeType: string; fileName?: string; caption?: string },
+  ) {
+    const adapter = this.adapters.get(accountId);
+    if (!adapter) {
+      throw new Error('Account worker instance is not active');
+    }
+    const buffer = Buffer.from(params.base64, 'base64');
+    return adapter.sendMediaMessage({
+      chatJid: params.chatJid,
+      buffer,
+      mimeType: params.mimeType,
+      fileName: params.fileName,
+      caption: params.caption,
+    });
+  }
+
   async recoverPersistedAccounts() {
     try {
       const res = await fetch(`${workerEnv.API_URL}/api/whatsapp/internal/accounts`, {
@@ -106,7 +130,7 @@ export class AccountConnectionManager {
   async shutdownAll() {
     const tasks: Promise<void>[] = [];
     for (const adapter of this.adapters.values()) {
-      tasks.push(adapter.disconnect().catch(() => {}));
+      tasks.push(adapter.disconnect().catch(() => { }));
     }
     await Promise.all(tasks);
   }

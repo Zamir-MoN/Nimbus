@@ -2,69 +2,14 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import {
-  Globe,
-  Activity,
-  Route,
-  MapPin,
-  FileCode,
-  Lock,
-  CheckCircle2,
-  Braces,
-  Binary,
-  Link as LinkIcon,
-  Hash,
-  KeyRound,
-  Fingerprint,
-  Clock,
-  Regex,
-  ShieldCheck,
-  ShieldAlert,
-  Shield,
-  Stethoscope,
-  FileCheck2,
-  FileSearch,
-  FileKey,
-  Type,
-  ArrowLeftRight,
-  Search,
-  Wrench,
-} from 'lucide-react';
+import { Search } from 'lucide-react';
 import { DEFAULT_TOOL_DEFINITIONS, type ToolCategory } from '@nimbus/shared';
 import { usePageEntrance, useStaggerReveal } from '@/lib/gsap';
-
-const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
-  Globe,
-  Activity,
-  Route,
-  MapPin,
-  FileCode,
-  Lock,
-  CheckCircle2,
-  Braces,
-  Binary,
-  Link: LinkIcon,
-  Hash,
-  KeyRound,
-  Fingerprint,
-  Clock,
-  Regex,
-  ShieldCheck,
-  ShieldAlert,
-  Shield,
-  Stethoscope,
-  FileCheck2,
-  FileSearch,
-  FileKey,
-  Type,
-  ArrowLeftRight,
-};
+import { ToolIconBadge } from '@/components/tools/ToolIcon';
 
 const CATEGORIES: Array<{ id: 'all' | ToolCategory; label: string }> = [
   { id: 'all', label: 'All Tools' },
-  { id: 'network', label: 'Network' },
-  { id: 'developer', label: 'Developer' },
-  { id: 'security', label: 'Security & Diagnostics' },
+  { id: 'osint', label: 'Public OSINT' },
   { id: 'files', label: 'File Utilities' },
 ];
 
@@ -121,37 +66,32 @@ export default function ToolsDirectoryPage() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filtered.map((tool) => {
-          const Icon = ICON_MAP[tool.icon] || Wrench;
-          return (
-            <Link
-              key={tool.id}
-              href={`/tools/${tool.id}`}
-              className="nimbus-card gsap-card p-5 flex flex-col justify-between gap-4 hover:border-accent-primary/40"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-lg bg-accent-primary/12 text-accent-primary flex items-center justify-center">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-bg-secondary text-text-muted">
-                    {tool.category}
-                  </span>
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-text-primary">{tool.name}</h3>
-                  <p className="text-xs text-text-secondary mt-1 leading-relaxed">
-                    {tool.description}
-                  </p>
-                </div>
+        {filtered.map((tool) => (
+          <Link
+            key={tool.id}
+            href={`/tools/${tool.id}`}
+            className="nimbus-card gsap-card p-5 flex flex-col justify-between gap-4 hover:border-accent-primary/40"
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <ToolIconBadge icon={tool.icon} category={tool.category} />
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-bg-secondary text-text-muted">
+                  {tool.category}
+                </span>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-text-muted pt-2 border-t border-border-subtle">
-                <span>Mode: {tool.runsOn}</span>
-                <span className="text-accent-primary font-medium">Open →</span>
+              <div>
+                <h3 className="text-sm font-semibold text-text-primary">{tool.name}</h3>
+                <p className="text-xs text-text-secondary mt-1 leading-relaxed">
+                  {tool.description}
+                </p>
               </div>
-            </Link>
-          );
-        })}
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-text-muted pt-2 border-t border-border-subtle">
+              <span>Mode: {tool.runsOn}</span>
+              <span className="text-accent-primary font-medium">Open →</span>
+            </div>
+          </Link>
+        ))}
       </div>
     </div>
   );

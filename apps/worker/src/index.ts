@@ -6,7 +6,7 @@ import { workerEnv } from './config/env.js';
 import { AccountConnectionManager } from './manager.js';
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const manager = new AccountConnectionManager();
 
@@ -68,6 +68,24 @@ app.post('/internal/accounts/:id/send', requireSecret, async (req, res) => {
       .object({ chatJid: z.string().min(3), text: z.string().min(1) })
       .parse(req.body);
     const result = await manager.sendMessage(req.params.id, chatJid, text);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/internal/accounts/:id/send-media', requireSecret, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        chatJid: z.string().min(3),
+        base64: z.string().min(1),
+        mimeType: z.string().min(1),
+        fileName: z.string().optional(),
+        caption: z.string().optional(),
+      })
+      .parse(req.body);
+    const result = await manager.sendMediaMessage(req.params.id, parsed);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });

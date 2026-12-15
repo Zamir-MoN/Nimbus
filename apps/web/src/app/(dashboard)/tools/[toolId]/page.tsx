@@ -8,6 +8,7 @@ import { ArrowLeft, Play, Copy, Check, AlertCircle, Loader2, ShieldAlert } from 
 import { DEFAULT_TOOL_DEFINITIONS, type ToolExecutionDTO } from '@nimbus/shared';
 import { apiFetch, ApiError, formatBytes } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
+import { ToolIconBadge } from '@/components/tools/ToolIcon';
 
 async function shaHex(algorithm: 'SHA-256' | 'SHA-384' | 'SHA-512', data: ArrayBuffer) {
   const hashBuffer = await crypto.subtle.digest(algorithm, data);
@@ -225,6 +226,21 @@ export default function ToolDetailPage() {
         'security-headers': { url: target },
         'ssl-config': { host: target, port: Number(secondary) || 443 },
         'site-diagnostics': { url: target },
+        'rdap-domain': { domain: target },
+        'ip-intel': { ip: target },
+        'ct-subdomains': { domain: target },
+        'email-osint': { target },
+        'username-osint': { username: target },
+        'robots-inspector': { url: target },
+        'wayback-lookup': { url: target },
+        'mac-vendor': { mac: target },
+        'phone-osint': { phone: target },
+        'crypto-osint': { address: target },
+        'threat-hash': { hash: target },
+        'url-unshorten': { url: target },
+        'geo-osint': { coords: target },
+        'dork-builder': { target },
+        'osint-library': { query: target },
         'json-formatter': { text: target, mode: mode === 'minify' ? 'minify' : 'format', indent: 2 },
         base64: { text: target, action: mode === 'decode' ? 'decode' : 'encode' },
         'url-codec': { text: target, action: mode === 'decode' ? 'decode' : 'encode' },
@@ -297,9 +313,12 @@ export default function ToolDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Input Form */}
         <form onSubmit={handleRun} className="lg:col-span-5 nimbus-card p-5 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-text-primary">{tool.name}</h2>
-            <p className="text-xs text-text-secondary mt-1">{tool.description}</p>
+          <div className="flex items-start gap-3">
+            <ToolIconBadge icon={tool.icon} category={tool.category} size="lg" />
+            <div>
+              <h2 className="text-base font-semibold text-text-primary">{tool.name}</h2>
+              <p className="text-xs text-text-secondary mt-1">{tool.description}</p>
+            </div>
           </div>
 
           {isFileTool && (
@@ -343,9 +362,27 @@ export default function ToolDetailPage() {
                   placeholder={
                     toolId === 'uuid-generator'
                       ? '5'
-                      : toolId === 'dns-lookup'
+                      : toolId === 'dns-lookup' || toolId === 'rdap-domain' || toolId === 'ct-subdomains'
                         ? 'example.com'
-                        : 'https://example.com'
+                        : toolId === 'ip-intel'
+                          ? '8.8.8.8'
+                          : toolId === 'email-osint'
+                            ? 'user@example.com or example.com'
+                            : toolId === 'username-osint'
+                              ? 'torvalds'
+                              : toolId === 'mac-vendor'
+                                ? '00:1A:2B:3C:4D:5E'
+                                : toolId === 'phone-osint'
+                                  ? '+919876543210'
+                                  : toolId === 'crypto-osint'
+                                    ? '0x... or bc1...'
+                                    : toolId === 'threat-hash'
+                                      ? 'SHA-256 / MD5 hash'
+                                      : toolId === 'geo-osint'
+                                        ? '28.6139, 77.2090'
+                                        : toolId === 'osint-library'
+                                          ? 'Keyword (or leave blank for all)'
+                                          : 'https://example.com'
                   }
                   className="nimbus-input w-full px-3 py-2.5 text-xs font-mono"
                 />

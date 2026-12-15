@@ -6,12 +6,10 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard,
-  MessageSquare,
   Wrench,
   Server,
   Activity,
   Settings,
-  Cloud,
   Search,
   Bell,
   PanelLeftClose,
@@ -25,10 +23,11 @@ import {
 import { DEFAULT_TOOL_DEFINITIONS, type NotificationDTO } from '@nimbus/shared';
 import { apiFetch } from '@/lib/api';
 import { useNimbus } from '@/components/providers/Providers';
+import { NimbusLogo, WhatsAppLogo } from '@/components/brand/NimbusLogo';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
-  { href: '/whatsapp', label: 'WhatsApp', icon: MessageSquare },
+  { href: '/whatsapp', label: 'WhatsApp', icon: WhatsAppLogo },
   { href: '/tools', label: 'Tools', icon: Wrench },
   { href: '/server', label: 'Server Manager', icon: Server },
   { href: '/activity', label: 'Activity', icon: Activity },
@@ -145,9 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="h-14 px-4 flex items-center justify-between border-b border-border-subtle">
           <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="w-8 h-8 rounded-lg bg-accent-primary/15 border border-accent-primary/30 flex items-center justify-center text-accent-primary shrink-0">
-              <Cloud className="w-4 h-4" />
-            </div>
+            <NimbusLogo className="w-8 h-8 text-accent-primary shrink-0" />
             {!collapsed && (
               <span className="font-display font-semibold text-sm tracking-wide text-text-primary">
                 NIMBUS
@@ -214,9 +211,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <aside className="relative w-64 max-w-[80vw] bg-bg-secondary border-r border-border-subtle flex flex-col z-10">
             <div className="h-14 px-4 flex items-center justify-between border-b border-border-subtle">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-accent-primary/15 border border-accent-primary/30 flex items-center justify-center text-accent-primary">
-                  <Cloud className="w-4 h-4" />
-                </div>
+                <NimbusLogo className="w-8 h-8 text-accent-primary shrink-0" />
                 <span className="font-display font-semibold text-sm">NIMBUS</span>
               </div>
               <button

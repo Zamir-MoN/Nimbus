@@ -23,7 +23,11 @@ import {
   CheckCheck,
   X,
   Loader2,
-  Smartphone,
+  Paperclip,
+  Smile,
+  Download,
+  MessageSquarePlus,
+  Copy,
 } from 'lucide-react';
 import type {
   WhatsAppAccountDTO,
@@ -32,34 +36,53 @@ import type {
 } from '@nimbus/shared';
 import { apiFetch, ApiError, formatBytes } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
+import { CountryLabelPicker } from '@/components/whatsapp/CountryLabelPicker';
+import { WhatsAppLogo } from '@/components/brand/NimbusLogo';
+
+const QUICK_EMOJIS = ['👍', '❤️', '😂', '🙏', '🔥', '✅', '👀', '🎉', '👌', '🤝', '⚡', '🚀'];
 
 export default function WhatsAppPage() {
   const queryClient = useQueryClient();
   const pageRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   usePageEntrance(pageRef, []);
 
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [selectedChatJid, setSelectedChatJid] = useState<string | null>(null);
   const [showContactInfo, setShowContactInfo] = useState(false);
+  const [chatFilter, setChatFilter] = useState<'all' | 'unread' | 'groups'>('all');
   const [chatSearch, setChatSearch] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Attachment state
+  const [pendingAttachment, setPendingAttachment] = useState<{
+    file: File;
+    base64: string;
+    previewUrl: string | null;
+  } | null>(null);
 
   // Modals
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newChatModalOpen, setNewChatModalOpen] = useState(false);
+  const [newChatPhone, setNewChatPhone] = useState('');
+  const [newChatName, setNewChatName] = useState('');
   const [newName, setNewName] = useState('');
-  const [newLabel, setNewLabel] = useState('Personal');
+  const [newLabel, setNewLabel] = useState('🇮🇳 India (+91)');
   const [editingAccount, setEditingAccount] = useState<WhatsAppAccountDTO | null>(null);
   const [qrModalAccountId, setQrModalAccountId] = useState<string | null>(null);
 
   const accountsQuery = useQuery({
     queryKey: ['whatsapp', 'accounts'],
     queryFn: () => apiFetch<{ accounts: WhatsAppAccountDTO[] }>('/api/whatsapp/accounts'),
-    refetchInterval: 8000,
+    refetchInterval: 6000,
   });
 
   const accounts = accountsQuery.data?.accounts ?? [];
@@ -83,7 +106,6 @@ export default function WhatsAppPage() {
     [accounts, qrModalAccountId],
   );
 
-  // Auto-close QR modal when account connects
   useEffect(() => {
     if (qrAccount && qrAccount.status === 'connected') {
       setQrModalAccountId(null);
@@ -99,10 +121,16 @@ export default function WhatsAppPage() {
     enabled: Boolean(selectedAccountId),
   });
 
-  const chats = chatsQuery.data?.chats ?? [];
+  const allChats = chatsQuery.data?.chats ?? [];
+  const chats = useMemo(() => {
+    if (chatFilter === 'unread') return allChats.filter((c) => c.unreadCount > 0);
+    if (chatFilter === 'groups') return allChats.filter((c) => c.isGroup);
+    return allChats;
+  }, [allChats, chatFilter]);
+
   const activeChat = useMemo(
-    () => chats.find((c) => c.jid === selectedChatJid) ?? null,
-    [chats, selectedChatJid],
+    () => allChats.find((c) => c.jid === selectedChatJid) ?? null,
+    [allChats, selectedChatJid],
   );
 
   const messagesQuery = useQuery({
@@ -157,7 +185,7 @@ export default function WhatsAppPage() {
   }
 
   async function handleDeleteAccount(id: string) {
-    if (!confirm('Remove this WhatsApp account and clear its session?')) return;
+    if (!confirm('Remove this WhatsApp account and clear its encrypted session?')) return;
     await apiFetch(`/api/whatsapp/accounts/${id}`, { method: 'DELETE' });
     queryClient.invalidateQueries({ queryKey: ['whatsapp', 'accounts'] });
   }
@@ -188,19 +216,85 @@ export default function WhatsAppPage() {
     }
   }
 
-  async function handleSendMessage(e: React.FormEvent) {
+  async function handleStartNewChat(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedAccountId || !selectedChatJid || !draftText.trim() || sending) return;
-    setSending(true);
+    if (!selectedAccountId) return;
     setActionError(null);
     try {
-      await apiFetch(`/api/whatsapp/accounts/${selectedAccountId}/send`, {
-        method: 'POST',
-        body: JSON.stringify({ chatJid: selectedChatJid, text: draftText.trim() }),
+      const res = await apiFetch<{ chat: WhatsAppChatDTO }>(
+        `/api/whatsapp/accounts/${selectedAccountId}/chats/new`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ phone: newChatPhone.trim(), name: newChatName.trim() }),
+        },
+      );
+      setNewChatModalOpen(false);
+      setNewChatPhone('');
+      setNewChatName('');
+      await queryClient.invalidateQueries({ queryKey: ['whatsapp', 'chats', selectedAccountId] });
+      setSelectedChatJid(res.chat.jid);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Failed to start chat');
+    }
+  }
+
+  function handleSelectAttachment(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      setActionError('Attachment must be under 6 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const base64 = result.split(',')[1] || '';
+      setPendingAttachment({
+        file,
+        base64,
+        previewUrl: file.type.startsWith('image/') ? result : null,
       });
-      setDraftText('');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async function handleSendMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedAccountId || !selectedChatJid || sending) return;
+    if (!draftText.trim() && !pendingAttachment) return;
+
+    setSending(true);
+    setActionError(null);
+    setEmojiOpen(false);
+
+    try {
+      if (pendingAttachment) {
+        await apiFetch(`/api/whatsapp/accounts/${selectedAccountId}/send-media`, {
+          method: 'POST',
+          body: JSON.stringify({
+            chatJid: selectedChatJid,
+            base64: pendingAttachment.base64,
+            mimeType: pendingAttachment.file.type || 'application/octet-stream',
+            fileName: pendingAttachment.file.name,
+            caption: draftText.trim() || undefined,
+          }),
+        });
+        setPendingAttachment(null);
+        setDraftText('');
+      } else {
+        await apiFetch(`/api/whatsapp/accounts/${selectedAccountId}/send`, {
+          method: 'POST',
+          body: JSON.stringify({ chatJid: selectedChatJid, text: draftText.trim() }),
+        });
+        setDraftText('');
+      }
+
       queryClient.invalidateQueries({
         queryKey: ['whatsapp', 'messages', selectedAccountId, selectedChatJid],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['whatsapp', 'chats', selectedAccountId],
       });
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Failed to send message');
@@ -209,11 +303,20 @@ export default function WhatsAppPage() {
     }
   }
 
+  function copyText(id: string, text: string) {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1200);
+  }
+
   return (
     <div ref={pageRef} className="space-y-4">
       {/* Header Account Switcher & Controls */}
       <div className="nimbus-card p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
+          <div className="w-9 h-9 rounded-lg bg-status-success/15 border border-status-success/30 text-status-success flex items-center justify-center shrink-0">
+            <WhatsAppLogo className="w-5 h-5" />
+          </div>
           {accounts.map((acc) => {
             const active = acc.id === selectedAccountId;
             return (
@@ -252,7 +355,7 @@ export default function WhatsAppPage() {
           <button
             onClick={() => {
               setNewName('');
-              setNewLabel('Personal');
+              setNewLabel('🇮🇳 India (+91)');
               setAddModalOpen(true);
             }}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-bg-elevated hover:bg-white/10 text-text-primary border border-border-subtle shrink-0 min-h-[40px]"
@@ -324,15 +427,25 @@ export default function WhatsAppPage() {
       )}
 
       {activeAccount?.lastError && (
-        <div className="rounded-lg border border-status-warning/30 bg-status-warning/10 px-4 py-2.5 text-xs text-status-warning">
-          {activeAccount.lastError}
+        <div className="rounded-lg border border-status-warning/30 bg-status-warning/10 px-4 py-2.5 text-xs text-status-warning flex items-center justify-between gap-2">
+          <span>{activeAccount.lastError}</span>
+          {activeAccount.status !== 'connected' && (
+            <button
+              onClick={() => handleReconnect(activeAccount.id)}
+              className="px-2.5 py-1 rounded bg-status-warning/20 text-status-warning font-medium shrink-0"
+            >
+              Reconnect
+            </button>
+          )}
         </div>
       )}
 
       {/* Main Chat Workspace */}
       {!activeAccount ? (
         <div className="nimbus-card p-10 text-center space-y-3">
-          <Smartphone className="w-8 h-8 text-text-muted mx-auto" />
+          <div className="w-12 h-12 rounded-2xl bg-status-success/15 border border-status-success/30 text-status-success flex items-center justify-center mx-auto">
+            <WhatsAppLogo className="w-6 h-6" />
+          </div>
           <div className="text-sm font-medium text-text-primary">No WhatsApp accounts yet</div>
           <p className="text-xs text-text-secondary max-w-md mx-auto">
             Add your Personal, Work, or Business WhatsApp numbers to manage them independently with persistent cloud sessions.
@@ -345,23 +458,49 @@ export default function WhatsAppPage() {
           </button>
         </div>
       ) : (
-        <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-15rem)] min-h-[480px]">
+        <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-15rem)] min-h-[520px]">
           {/* Left Panel: Chat List */}
           <div
             className={`md:col-span-4 lg:col-span-3 border-r border-border-subtle flex flex-col min-h-0 ${
               selectedChatJid ? 'hidden md:flex' : 'flex'
             }`}
           >
-            <div className="p-3 border-b border-border-subtle">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={chatSearch}
-                  onChange={(e) => setChatSearch(e.target.value)}
-                  placeholder="Search chats..."
-                  className="nimbus-input w-full pl-8 pr-3 py-2 text-xs"
-                />
+            <div className="p-3 border-b border-border-subtle space-y-2.5">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Search chats..."
+                    className="nimbus-input w-full pl-8 pr-3 py-2 text-xs"
+                  />
+                </div>
+                <button
+                  onClick={() => setNewChatModalOpen(true)}
+                  disabled={activeAccount.status !== 'connected'}
+                  title="New chat by phone number"
+                  className="p-2 rounded-lg bg-bg-elevated border border-border-subtle text-text-primary hover:bg-white/10 disabled:opacity-40 min-h-[34px] min-w-[34px] flex items-center justify-center"
+                >
+                  <MessageSquarePlus className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 text-[11px]">
+                {(['all', 'unread', 'groups'] as const).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setChatFilter(f)}
+                    className={`px-2.5 py-1 rounded-md capitalize transition-colors ${
+                      chatFilter === f
+                        ? 'bg-accent-primary/15 text-accent-primary font-medium'
+                        : 'text-text-muted hover:text-text-primary'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -371,8 +510,8 @@ export default function WhatsAppPage() {
               ) : chats.length === 0 ? (
                 <div className="p-6 text-center text-xs text-text-muted">
                   {activeAccount.status === 'connected'
-                    ? 'No conversations synced yet.'
-                    : 'Pair this account to sync conversations.'}
+                    ? 'No conversations match this filter.'
+                    : 'Pair or reconnect this account to sync conversations.'}
                 </div>
               ) : (
                 chats.map((chat) => {
@@ -385,9 +524,18 @@ export default function WhatsAppPage() {
                         selected ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
                       }`}
                     >
-                      <div className="w-9 h-9 rounded-full bg-accent-primary/15 text-accent-primary flex items-center justify-center shrink-0">
-                        {chat.isGroup ? <Users className="w-4 h-4" /> : <User className="w-4 h-4" />}
-                      </div>
+                      {chat.avatarUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={chat.avatarUrl}
+                          alt={chat.name}
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-border-subtle"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-accent-primary/15 text-accent-primary flex items-center justify-center shrink-0">
+                          {chat.isGroup ? <Users className="w-4 h-4" /> : <User className="w-4 h-4" />}
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-medium text-text-primary truncate">
@@ -428,9 +576,9 @@ export default function WhatsAppPage() {
           >
             {!activeChat ? (
               <div className="flex-1 flex items-center justify-center p-6 text-center">
-                <div>
+                <div className="space-y-2">
                   <p className="text-sm font-medium text-text-primary">Select a conversation</p>
-                  <p className="text-xs text-text-muted mt-1">
+                  <p className="text-xs text-text-muted">
                     Active account: {activeAccount.name} ({activeAccount.label})
                   </p>
                 </div>
@@ -447,6 +595,18 @@ export default function WhatsAppPage() {
                     >
                       <ArrowLeft className="w-4 h-4" />
                     </button>
+                    {activeChat.avatarUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={activeChat.avatarUrl}
+                        alt={activeChat.name}
+                        className="w-8 h-8 rounded-full object-cover shrink-0 border border-border-subtle"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-accent-primary/15 text-accent-primary flex items-center justify-center shrink-0">
+                        {activeChat.isGroup ? <Users className="w-4 h-4" /> : <User className="w-4 h-4" />}
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-text-primary truncate">
                         {activeChat.name}
@@ -481,85 +641,244 @@ export default function WhatsAppPage() {
 
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-bg-primary/40">
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}
-                    >
+                  {messages.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-xs text-text-muted">
+                      No messages in this conversation yet.
+                    </div>
+                  ) : (
+                    messages.map((m) => (
                       <div
-                        className={`max-w-[82%] sm:max-w-[70%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
-                          m.fromMe
-                            ? 'bg-accent-primary/20 border border-accent-primary/30 text-text-primary'
-                            : 'bg-bg-elevated border border-border-subtle text-text-primary'
-                        }`}
+                        key={m.id}
+                        className={`group flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}
                       >
-                        {!m.fromMe && activeChat.isGroup && m.senderName && (
-                          <div className="text-[10px] font-semibold text-accent-secondary mb-0.5">
-                            {m.senderName}
-                          </div>
-                        )}
+                        <div
+                          className={`relative max-w-[85%] sm:max-w-[70%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
+                            m.fromMe
+                              ? 'bg-accent-primary/20 border border-accent-primary/30 text-text-primary'
+                              : 'bg-bg-elevated border border-border-subtle text-text-primary'
+                          }`}
+                        >
+                          {!m.fromMe && activeChat.isGroup && m.senderName && (
+                            <div className="text-[10px] font-semibold text-accent-secondary mb-0.5">
+                              {m.senderName}
+                            </div>
+                          )}
 
-                        {m.type !== 'text' && (
-                          <div className="flex items-center gap-1.5 text-[11px] text-accent-secondary mb-1">
-                            {m.type === 'image' && <ImageIcon className="w-3.5 h-3.5" />}
-                            {m.type === 'document' && <FileText className="w-3.5 h-3.5" />}
-                            {m.type === 'audio' && <Mic className="w-3.5 h-3.5" />}
-                            {m.type === 'video' && <Video className="w-3.5 h-3.5" />}
+                          {/* Image / Sticker Inline Preview */}
+                          {(m.type === 'image' || m.type === 'sticker') && m.mediaUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setLightboxUrl(m.mediaUrl)}
+                              className="block mb-1.5 rounded-lg overflow-hidden border border-border-subtle"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={m.mediaUrl}
+                                alt={m.body || 'Image'}
+                                className="max-h-60 w-auto object-contain"
+                              />
+                            </button>
+                          )}
+
+                          {/* Audio / Voice Message Player */}
+                          {m.type === 'audio' && m.mediaUrl && (
+                            <div className="mb-1.5">
+                              <audio controls src={m.mediaUrl} className="h-8 max-w-[240px]" />
+                            </div>
+                          )}
+
+                          {/* Video Player */}
+                          {m.type === 'video' && m.mediaUrl && (
+                            <div className="mb-1.5 rounded-lg overflow-hidden">
+                              <video controls src={m.mediaUrl} className="max-h-60 w-auto" />
+                            </div>
+                          )}
+
+                          {/* Document Download / Media Badge */}
+                          {m.type !== 'text' && !m.mediaUrl && (
+                            <div className="flex items-center gap-1.5 text-[11px] text-accent-secondary mb-1">
+                              {m.type === 'image' && <ImageIcon className="w-3.5 h-3.5" />}
+                              {m.type === 'document' && <FileText className="w-3.5 h-3.5" />}
+                              {m.type === 'audio' && <Mic className="w-3.5 h-3.5" />}
+                              {m.type === 'video' && <Video className="w-3.5 h-3.5" />}
+                              <span>
+                                {m.mediaFileName || m.type.toUpperCase()}
+                                {m.mediaSizeBytes ? ` (${formatBytes(m.mediaSizeBytes)})` : ''}
+                              </span>
+                            </div>
+                          )}
+
+                          {m.type === 'document' && m.mediaUrl && (
+                            <a
+                              href={m.mediaUrl}
+                              download={m.mediaFileName || 'document'}
+                              className="flex items-center gap-2 p-2 rounded-lg bg-bg-secondary/70 border border-border-subtle text-accent-secondary hover:underline mb-1.5"
+                            >
+                              <FileText className="w-4 h-4 shrink-0" />
+                              <span className="truncate flex-1">{m.mediaFileName || 'Download file'}</span>
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                            </a>
+                          )}
+
+                          {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
+
+                          <div className="flex items-center justify-end gap-1.5 mt-1 text-[10px] text-text-muted">
+                            {m.body && (
+                              <button
+                                type="button"
+                                onClick={() => copyText(m.id, m.body!)}
+                                className="opacity-0 group-hover:opacity-100 transition-opacity hover:text-text-primary"
+                                title="Copy text"
+                              >
+                                {copiedId === m.id ? (
+                                  <Check className="w-3 h-3 text-status-success" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
                             <span>
-                              {m.mediaFileName || m.type.toUpperCase()}
-                              {m.mediaSizeBytes ? ` (${formatBytes(m.mediaSizeBytes)})` : ''}
+                              {new Date(m.timestamp).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
                             </span>
+                            {m.fromMe && (
+                              <span
+                                title={
+                                  m.status === 'read'
+                                    ? 'Read'
+                                    : m.status === 'delivered'
+                                      ? 'Delivered'
+                                      : 'Sent'
+                                }
+                              >
+                                {m.status === 'read' ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />
+                                ) : m.status === 'delivered' ? (
+                                  <CheckCheck className="w-3.5 h-3.5 text-text-secondary" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5 text-text-muted" />
+                                )}
+                              </span>
+                            )}
                           </div>
-                        )}
-
-                        {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
-
-                        <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-text-muted">
-                          <span>
-                            {new Date(m.timestamp).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          {m.fromMe &&
-                            (m.status === 'read' || m.status === 'delivered' ? (
-                              <CheckCheck className="w-3 h-3 text-accent-secondary" />
-                            ) : (
-                              <Check className="w-3 h-3" />
-                            ))}
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                   <div ref={messagesEndRef} />
                 </div>
 
+                {/* Pending Attachment Preview */}
+                {pendingAttachment && (
+                  <div className="px-4 py-2 border-t border-border-subtle bg-bg-elevated flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {pendingAttachment.previewUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={pendingAttachment.previewUrl}
+                          alt="Preview"
+                          className="w-10 h-10 rounded object-cover"
+                        />
+                      ) : (
+                        <FileText className="w-5 h-5 text-accent-primary shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-text-primary truncate">{pendingAttachment.file.name}</div>
+                        <div className="text-[11px] text-text-muted">
+                          {formatBytes(pendingAttachment.file.size)}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingAttachment(null)}
+                      className="text-text-muted hover:text-text-primary"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Composer */}
-                <form
-                  onSubmit={handleSendMessage}
-                  className="p-3 border-t border-border-subtle bg-bg-secondary/60 flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
-                    disabled={activeAccount.status !== 'connected'}
-                    placeholder={
-                      activeAccount.status === 'connected'
-                        ? 'Type a message...'
-                        : 'Account disconnected — reconnect to send'
-                    }
-                    className="nimbus-input flex-1 px-3.5 py-2.5 text-xs min-h-[42px]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sending || activeAccount.status !== 'connected' || !draftText.trim()}
-                    className="px-4 py-2.5 rounded-lg bg-accent-primary text-bg-primary font-medium text-xs flex items-center gap-1.5 disabled:opacity-50 min-h-[42px]"
+                <div className="relative">
+                  {emojiOpen && (
+                    <div className="absolute bottom-16 left-3 nimbus-card bg-bg-elevated p-2 flex flex-wrap gap-1 w-56 shadow-xl z-20">
+                      {QUICK_EMOJIS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => setDraftText((t) => t + em)}
+                          className="w-8 h-8 rounded hover:bg-bg-card flex items-center justify-center text-base"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleSendMessage}
+                    className="p-3 border-t border-border-subtle bg-bg-secondary/60 flex items-center gap-2"
                   >
-                    {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                    <span className="hidden sm:inline">Send</span>
-                  </button>
-                </form>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      className="hidden"
+                      onChange={handleSelectAttachment}
+                    />
+                    <button
+                      type="button"
+                      disabled={activeAccount.status !== 'connected'}
+                      onClick={() => setEmojiOpen((o) => !o)}
+                      className="p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 min-h-[40px]"
+                      title="Emojis"
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeAccount.status !== 'connected'}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-elevated disabled:opacity-40 min-h-[40px]"
+                      title="Attach image, document, or audio"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </button>
+
+                    <input
+                      type="text"
+                      value={draftText}
+                      onChange={(e) => setDraftText(e.target.value)}
+                      disabled={activeAccount.status !== 'connected'}
+                      placeholder={
+                        activeAccount.status === 'connected'
+                          ? pendingAttachment
+                            ? 'Add a caption (optional)...'
+                            : 'Type a message...'
+                          : 'Account disconnected — click Reconnect above to send'
+                      }
+                      className="nimbus-input flex-1 px-3.5 py-2.5 text-xs min-h-[42px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        sending ||
+                        activeAccount.status !== 'connected' ||
+                        (!draftText.trim() && !pendingAttachment)
+                      }
+                      className="px-4 py-2.5 rounded-lg bg-accent-primary text-bg-primary font-medium text-xs flex items-center gap-1.5 disabled:opacity-50 min-h-[42px]"
+                    >
+                      {sending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span className="hidden sm:inline">Send</span>
+                    </button>
+                  </form>
+                </div>
               </>
             )}
           </div>
@@ -577,15 +896,24 @@ export default function WhatsAppPage() {
                 </button>
               </div>
               <div className="flex flex-col items-center text-center py-3 border-b border-border-subtle">
-                <div className="w-14 h-14 rounded-full bg-accent-primary/15 text-accent-primary flex items-center justify-center mb-2">
-                  {activeChat.isGroup ? <Users className="w-6 h-6" /> : <User className="w-6 h-6" />}
-                </div>
+                {activeChat.avatarUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activeChat.avatarUrl}
+                    alt={activeChat.name}
+                    className="w-14 h-14 rounded-full object-cover mb-2 border border-border-subtle"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-full bg-accent-primary/15 text-accent-primary flex items-center justify-center mb-2">
+                    {activeChat.isGroup ? <Users className="w-6 h-6" /> : <User className="w-6 h-6" />}
+                  </div>
+                )}
                 <div className="text-sm font-medium text-text-primary">{activeChat.name}</div>
                 <div className="text-[11px] font-mono text-text-muted mt-0.5 break-all">
                   {activeChat.jid}
                 </div>
               </div>
-              <div className="space-y-2 text-xs">
+              <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between">
                   <span className="text-text-muted">Type</span>
                   <span className="text-text-primary">{activeChat.isGroup ? 'Group' : 'Direct'}</span>
@@ -594,9 +922,70 @@ export default function WhatsAppPage() {
                   <span className="text-text-muted">Account</span>
                   <span className="text-text-primary">{activeAccount.name}</span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-text-muted">Loaded Messages</span>
+                  <span className="text-text-primary font-mono">{messages.length}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-text-muted">Media Items</span>
+                  <span className="text-text-primary font-mono">
+                    {messages.filter((m) => m.type !== 'text' && m.type !== 'system').length}
+                  </span>
+                </div>
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* New Chat Modal */}
+      {newChatModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setNewChatModalOpen(false)} />
+          <form
+            onSubmit={handleStartNewChat}
+            className="relative w-full max-w-sm nimbus-card bg-bg-elevated p-5 space-y-4 z-10"
+          >
+            <h3 className="text-sm font-semibold text-text-primary">New Conversation</h3>
+            <div>
+              <label className="block text-xs text-text-secondary mb-1">
+                Phone Number (with country code)
+              </label>
+              <input
+                type="text"
+                required
+                value={newChatPhone}
+                onChange={(e) => setNewChatPhone(e.target.value)}
+                placeholder="e.g. 919876543210"
+                className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-text-secondary mb-1">Contact Name (optional)</label>
+              <input
+                type="text"
+                value={newChatName}
+                onChange={(e) => setNewChatName(e.target.value)}
+                placeholder="e.g. Alex"
+                className="nimbus-input w-full px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setNewChatModalOpen(false)}
+                className="px-3 py-2 rounded-lg text-xs text-text-secondary hover:text-text-primary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium"
+              >
+                Open Chat
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -629,17 +1018,8 @@ export default function WhatsAppPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-text-secondary mb-1">Label</label>
-              <select
-                value={newLabel}
-                onChange={(e) => setNewLabel(e.target.value)}
-                className="nimbus-input w-full px-3 py-2 text-xs"
-              >
-                <option value="Personal">Personal</option>
-                <option value="Work">Work</option>
-                <option value="Business">Business</option>
-                <option value="Additional">Additional</option>
-              </select>
+              <label className="block text-xs text-text-secondary mb-1">Country / Label</label>
+              <CountryLabelPicker value={newLabel} onChange={setNewLabel} />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -697,6 +1077,21 @@ export default function WhatsAppPage() {
               Open WhatsApp on your phone → Linked Devices → Link a Device, then scan this QR code.
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Image Lightbox Modal */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={lightboxUrl}
+            alt="Full preview"
+            className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain"
+          />
         </div>
       )}
     </div>

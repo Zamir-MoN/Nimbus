@@ -2,10 +2,11 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Cloud, Lock, Mail, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
+import { Lock, Mail, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { useNimbus } from '@/components/providers/Providers';
 import { usePageEntrance } from '@/lib/gsap';
+import { NimbusLogo } from '@/components/brand/NimbusLogo';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -64,9 +65,7 @@ export default function LoginPage() {
         className="w-full max-w-md nimbus-card p-6 sm:p-8 shadow-2xl"
       >
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-accent-primary/15 border border-accent-primary/30 flex items-center justify-center text-accent-primary">
-            <Cloud className="w-5 h-5" />
-          </div>
+          <NimbusLogo className="w-10 h-10 text-accent-primary shrink-0" />
           <div>
             <h1 className="font-display text-lg font-semibold tracking-tight text-text-primary">
               NIMBUS
