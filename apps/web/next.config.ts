@@ -7,6 +7,18 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  async rewrites() {
+    const apiOrigin = process.env.NEXT_PUBLIC_API_URL;
+    if (!apiOrigin || apiOrigin.startsWith('http://localhost')) {
+      return [];
+    }
+    return [
+      {
+        source: '/api/:path*',
+        destination: `${apiOrigin}/api/:path*`,
+      },
+    ];
+  },
 };
 
 export default nextConfig;
