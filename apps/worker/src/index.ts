@@ -26,7 +26,7 @@ function requireSecret(req: Request, res: Response, next: NextFunction) {
 }
 
 app.get('/health', async (_req, res) => {
-  await fs.mkdir(workerEnv.WHATSAPP_SESSION_DIR, { recursive: true }).catch(() => {});
+  await fs.mkdir(workerEnv.WHATSAPP_SESSION_DIR, { recursive: true }).catch(() => { });
   res.json({
     status: 'ok',
     service: 'nimbus-whatsapp-worker',
@@ -98,7 +98,7 @@ app.post('/internal/recover-all', requireSecret, async (_req, res) => {
 });
 
 const server = app.listen(workerEnv.WORKER_PORT, async () => {
-  await fs.mkdir(workerEnv.WHATSAPP_SESSION_DIR, { recursive: true }).catch(() => {});
+  await fs.mkdir(workerEnv.WHATSAPP_SESSION_DIR, { recursive: true }).catch(() => { });
   console.log(`[Worker] NIMBUS WhatsApp Worker listening on port ${workerEnv.WORKER_PORT}`);
   // Delay initial recovery slightly to let API finish booting if started together
   setTimeout(() => {

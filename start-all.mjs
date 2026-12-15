@@ -1,0 +1,91 @@
+import http from 'node:http';
+import net from 'node:net';
+import { spawn, execSync } from 'node:child_process';
+
+const PORT = Number(process.env.PORT) || 8080;
+
+// 1. Run Prisma migrations & idempotent seed on startup
+console.log('[NIMBUS] Running database migrations...');
+execSync('npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma', { stdio: 'inherit' });
+console.log('[NIMBUS] Seeding database (if needed)...');
+execSync('npm run db:seed', { stdio: 'inherit' });
+
+// 2. Start API (4000), Worker (4001), and Web (3000)
+const childEnv = {
+  ...process.env,
+  API_PORT: '4000',
+  API_URL: 'http://127.0.0.1:4000',
+  WORKER_PORT: '4001',
+  WORKER_URL: 'http://127.0.0.1:4001',
+  PORT: '3000',
+  HOSTNAME: '127.0.0.1',
+};
+
+const apiProc = spawn('node', ['apps/api/dist/index.js'], { env: childEnv, stdio: 'inherit' });
+const workerProc = spawn('node', ['apps/worker/dist/index.js'], { env: childEnv, stdio: 'inherit' });
+const webProc = spawn('node', ['apps/web/.next/standalone/apps/web/server.js'], {
+  env: childEnv,
+  stdio: 'inherit',
+});
+
+// 3. Unified reverse proxy on PORT (8080)
+function targetForPath(url = '/') {
+  if (url.startsWith('/api') || url.startsWith('/ws') || url === '/health') {
+    return { host: '127.0.0.1', port: 4000 };
+  }
+  return { host: '127.0.0.1', port: 3000 };
+}
+
+const server = http.createServer((req, res) => {
+  const target = targetForPath(req.url);
+  const proxyReq = http.request(
+    {
+      host: target.host,
+      port: target.port,
+      path: req.url,
+      method: req.method,
+      headers: {
+        ...req.headers,
+        host: req.headers.host || `127.0.0.1:${target.port}`,
+      },
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      proxyRes.pipe(res, { end: true });
+    },
+  );
+  proxyReq.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(502);
+      res.end('Service starting...');
+    }
+  });
+  req.pipe(proxyReq, { end: true });
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const target = targetForPath(req.url);
+  const upstream = net.connect(target.port, target.host, () => {
+    const headerLines = Object.entries(req.headers).map(([k, v]) => `${k}: ${v}`);
+    upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headerLines.join('\r\n')}\r\n\r\n`);
+    if (head && head.length) upstream.write(head);
+    upstream.pipe(socket);
+    socket.pipe(upstream);
+  });
+  upstream.on('error', () => socket.destroy());
+  socket.on('error', () => upstream.destroy());
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[NIMBUS] All-in-one gateway listening on port ${PORT}`);
+});
+
+function shutdown() {
+  apiProc.kill('SIGTERM');
+  workerProc.kill('SIGTERM');
+  webProc.kill('SIGTERM');
+  server.close(() => process.exit(0));
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

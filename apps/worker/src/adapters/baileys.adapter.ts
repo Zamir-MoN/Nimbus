@@ -595,7 +595,7 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
           });
         }
         if (statusUpdates.length > 0) {
-          await this.callbacks.onMessageStatus(statusUpdates).catch(() => {});
+          await this.callbacks.onMessageStatus(statusUpdates).catch(() => { });
         }
       });
 
@@ -611,7 +611,7 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
           }
         }
         if (statusUpdates.length > 0) {
-          await this.callbacks.onMessageStatus(statusUpdates).catch(() => {});
+          await this.callbacks.onMessageStatus(statusUpdates).catch(() => { });
         }
       });
     } finally {

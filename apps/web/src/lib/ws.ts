@@ -3,7 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WsEnvelope, WsEventType } from '@nimbus/shared';
 
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000/ws';
+function getWsUrl(): string {
+  if (process.env.NEXT_PUBLIC_WS_URL) return process.env.NEXT_PUBLIC_WS_URL;
+  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+  return 'ws://localhost:4000/ws';
+}
 
 type Listener = (envelope: WsEnvelope) => void;
 
@@ -26,7 +33,7 @@ export function useNimbusWebSocket(
     const connect = () => {
       if (disposed) return;
       try {
-        ws = new WebSocket(WS_URL);
+        ws = new WebSocket(getWsUrl());
         ws.onopen = () => {
           attempt = 0;
           setConnected(true);

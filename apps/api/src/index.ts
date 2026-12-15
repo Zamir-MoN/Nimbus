@@ -26,6 +26,9 @@ app.use(
 );
 
 const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
+if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+  allowedOrigins.push(`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`);
+}
 app.use(
   cors({
     origin: (origin, callback) => {
