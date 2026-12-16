@@ -3,48 +3,50 @@
 @tailwind utilities;
 
 :root {
-  --bg-primary: #0B0D12;
-  --bg-secondary: #11151D;
-  --bg-card: #151A23;
-  --bg-elevated: #1B222D;
-  --text-primary: #F1F4F9;
-  --text-secondary: #929BAA;
-  --text-muted: #657080;
-  --accent-primary: #8B9CFB;
-  --accent-secondary: #7DD3C7;
-  --status-success: #55C995;
-  --status-warning: #E8B66D;
-  --status-danger: #E87979;
-  --border-subtle: rgba(255, 255, 255, 0.07);
+  --bg-primary: #090B10;
+  --bg-secondary: #10141D;
+  --bg-card: #141925;
+  --bg-elevated: #1B2333;
+  --text-primary: #F5F7FC;
+  --text-secondary: #B8C2D4;
+  --text-muted: #8A95A8;
+  --accent-primary: #8FA3FF;
+  --accent-secondary: #5CE1D0;
+  --status-success: #4ADE80;
+  --status-warning: #FBBF24;
+  --status-danger: #F87171;
+  --border-subtle: rgba(255, 255, 255, 0.12);
 }
 
 [data-accent='teal'] {
-  --accent-primary: #7DD3C7;
-  --accent-secondary: #8B9CFB;
+  --accent-primary: #5CE1D0;
+  --accent-secondary: #8FA3FF;
 }
 
 [data-accent='emerald'] {
-  --accent-primary: #55C995;
-  --accent-secondary: #7DD3C7;
+  --accent-primary: #4ADE80;
+  --accent-secondary: #5CE1D0;
 }
 
 [data-accent='amber'] {
-  --accent-primary: #E8B66D;
-  --accent-secondary: #8B9CFB;
+  --accent-primary: #FBBF24;
+  --accent-secondary: #8FA3FF;
 }
 
 [data-theme='midnight'] {
-  --bg-primary: #07090D;
-  --bg-secondary: #0D1017;
-  --bg-card: #121620;
-  --bg-elevated: #171D29;
+  --bg-primary: #05070B;
+  --bg-secondary: #0B0F17;
+  --bg-card: #101622;
+  --bg-elevated: #172030;
+  --border-subtle: rgba(143, 163, 255, 0.16);
 }
 
 html,
 body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  letter-spacing: 0.02em;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
@@ -62,12 +64,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -84,11 +86,12 @@ body {
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 0.75rem;
-  transition: border-color 180ms ease, transform 180ms ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
 }
 
 .nimbus-card:hover {
-  border-color: rgba(255, 255, 255, 0.13);
+  border-color: rgba(143, 163, 255, 0.28);
 }
 
 .nimbus-input {
@@ -99,8 +102,21 @@ body {
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
+.nimbus-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
 .nimbus-input:focus {
   outline: none;
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(139, 156, 251, 0.15);
+  box-shadow: 0 0 0 2px rgba(143, 163, 255, 0.22);
+}
+
+button {
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 100ms ease;
+}
+
+button:not(:disabled):active {
+  transform: translateY(1px);
 }
