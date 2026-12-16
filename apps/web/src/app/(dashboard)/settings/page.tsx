@@ -35,6 +35,7 @@ export default function SettingsPage() {
   const [newPassword, setNewPassword] = useState('');
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpUri, setTotpUri] = useState<string | null>(null);
+  const [totpQr, setTotpQr] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
 
   useEffect(() => {
@@ -95,11 +96,13 @@ export default function SettingsPage() {
 
   async function startTotpSetup() {
     setErrorMsg(null);
-    const res = await apiFetch<{ secret: string; otpauthUri: string }>('/api/auth/totp/setup', {
-      method: 'POST',
-    });
+    const res = await apiFetch<{ secret: string; otpauthUri: string; qrCodeDataUrl?: string }>(
+      '/api/auth/totp/setup',
+      { method: 'POST' },
+    );
     setTotpSecret(res.secret);
     setTotpUri(res.otpauthUri);
+    setTotpQr(res.qrCodeDataUrl ?? null);
   }
 
   async function verifyTotpSetup(e: React.FormEvent) {
@@ -112,6 +115,7 @@ export default function SettingsPage() {
       });
       setTotpSecret(null);
       setTotpUri(null);
+      setTotpQr(null);
       setTotpCode('');
       await refetchAuth();
       setStatusMsg('Two-factor authentication enabled');
@@ -316,9 +320,15 @@ export default function SettingsPage() {
           </div>
 
           {totpSecret && (
-            <form onSubmit={verifyTotpSetup} className="p-3.5 rounded-lg bg-bg-secondary border border-border-subtle space-y-3 text-xs">
+            <form onSubmit={verifyTotpSetup} className="p-4 rounded-lg bg-bg-secondary border border-border-subtle space-y-3 text-xs">
+              {totpQr && (
+                <div className="bg-text-primary p-2.5 rounded-xl inline-block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={totpQr} alt="2FA QR Code" className="w-44 h-44" />
+                </div>
+              )}
               <div>
-                <span className="text-text-secondary">Secret Key (add to Authenticator): </span>
+                <span className="text-text-secondary">Secret Key (or scan QR with Google Authenticator / Authy): </span>
                 <code className="font-mono text-accent-primary select-all">{totpSecret}</code>
               </div>
               {totpUri && (

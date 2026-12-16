@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import argon2 from 'argon2';
+import QRCode from 'qrcode';
 import {
   loginSchema,
   changePasswordSchema,
@@ -309,6 +310,12 @@ router.post('/totp/setup', requireAuth, requireCsrf, async (req: AuthenticatedRe
 
     const secret = generateTotpSecret();
     const encrypted = encryptText(secret);
+    const otpauthUri = buildTotpUri(secret, user.email);
+    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUri, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#0B0D12', light: '#F1F4F9' },
+    });
 
     await prisma.user.update({
       where: { id: user.id },
@@ -320,7 +327,8 @@ router.post('/totp/setup', requireAuth, requireCsrf, async (req: AuthenticatedRe
 
     res.json({
       secret,
-      otpauthUri: buildTotpUri(secret, user.email),
+      otpauthUri,
+      qrCodeDataUrl,
     });
   } catch (err) {
     next(err);
