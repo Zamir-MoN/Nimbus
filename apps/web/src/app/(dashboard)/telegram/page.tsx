@@ -88,6 +88,7 @@ function TelegramAvatar({
 
 export default function TelegramPage() {
   const pageRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   usePageEntrance(pageRef, []);
 
@@ -153,6 +154,17 @@ export default function TelegramPage() {
       ),
     enabled: Boolean(activeAccount?.status === 'connected' && selectedPeerId),
   });
+
+  const tgMessages = messagesQuery.data?.messages ?? [];
+  const lastTgMessageId = tgMessages[tgMessages.length - 1]?.id;
+
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el || !selectedPeerId || tgMessages.length === 0) return;
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+  }, [selectedPeerId, tgMessages.length, lastTgMessageId]);
 
   async function handleCreateAccount(e: React.FormEvent) {
     e.preventDefault();
@@ -461,8 +473,8 @@ export default function TelegramPage() {
                   />
                   <div className="text-sm font-medium text-text-primary truncate">{activeDialog.name}</div>
                 </div>
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                  {(messagesQuery.data?.messages ?? []).map((m) => (
+                <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                  {tgMessages.map((m) => (
                     <div key={m.id} className={`flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}>
                       <div
                         className={`max-w-[75%] rounded-xl px-3.5 py-2 text-xs ${

@@ -44,6 +44,7 @@ const QUICK_EMOJIS = ['👍', '❤️', '😂', '🙏', '🔥', '✅', '👀', '
 export default function WhatsAppPage() {
   const queryClient = useQueryClient();
   const pageRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -169,10 +170,15 @@ export default function WhatsAppPage() {
   });
 
   const messages = messagesQuery.data?.messages ?? [];
+  const lastMessageId = messages[messages.length - 1]?.id;
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, selectedChatJid]);
+    const el = messagesContainerRef.current;
+    if (!el || !selectedChatJid || messages.length === 0) return;
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+  }, [messages.length, lastMessageId, selectedChatJid]);
 
   async function handleCreateAccount(e: React.FormEvent) {
     e.preventDefault();
@@ -657,7 +663,7 @@ export default function WhatsAppPage() {
                 </div>
 
                 {/* Messages */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-bg-primary/40">
+                <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-bg-primary/40">
                   {messages.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-xs text-text-muted">
                       No messages in this conversation yet.

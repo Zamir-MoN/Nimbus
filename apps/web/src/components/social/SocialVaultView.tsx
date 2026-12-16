@@ -57,6 +57,7 @@ interface SocialMessage {
 
 export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram' | 'facebook' }) {
   const pageRef = useRef<HTMLDivElement>(null);
+  const socialMessagesContainerRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   usePageEntrance(pageRef, []);
 
@@ -198,6 +199,17 @@ export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram'
       ),
     enabled: Boolean(isGraphAccount && selectedConvId),
   });
+
+  const socialMessages = messagesQuery.data?.messages ?? [];
+  const lastSocialMessageId = socialMessages[socialMessages.length - 1]?.id;
+
+  useEffect(() => {
+    const el = socialMessagesContainerRef.current;
+    if (!el || !selectedConvId || socialMessages.length === 0) return;
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+  }, [selectedConvId, socialMessages.length, lastSocialMessageId]);
 
   function openAddModal() {
     setEditingId(null);
@@ -739,7 +751,7 @@ export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram'
                   <div className="text-sm font-medium text-text-primary">{activeConv.name}</div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-2.5 max-h-[480px] bg-bg-primary/40">
+                <div ref={socialMessagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 max-h-[480px] bg-bg-primary/40">
                   {messagesQuery.isLoading ? (
                     <div className="text-center text-xs text-text-muted py-6">Loading messages...</div>
                   ) : (
