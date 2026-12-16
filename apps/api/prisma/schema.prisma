@@ -194,3 +194,47 @@ model ServerConfig {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 }
+
+model TelegramAccount {
+  id               String    @id @default(cuid())
+  name             String
+  label            String    @default("Personal")
+  phoneNumber      String?
+  username         String?
+  status           String    @default("disconnected")
+  encryptedSession String?
+  lastConnectedAt  DateTime?
+  lastError        String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model MailAccount {
+  id                String    @id @default(cuid())
+  name              String
+  provider          String    @default("gmail")
+  email             String
+  imapHost          String
+  imapPort          Int       @default(993)
+  smtpHost          String
+  smtpPort          Int       @default(465)
+  encryptedPassword String
+  status            String    @default("connected")
+  lastCheckedAt     DateTime?
+  lastError         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+model SocialAccount {
+  id             String    @id @default(cuid())
+  platform       String    // "instagram" | "facebook"
+  name           String
+  handle         String?
+  pageOrIgId     String
+  encryptedToken String
+  status         String    @default("connected")
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}

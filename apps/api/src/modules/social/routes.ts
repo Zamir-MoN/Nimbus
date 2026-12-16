@@ -1,0 +1,230 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma.js';
+import { decryptText, encryptText } from '../../lib/crypto.js';
+import { recordActivity } from '../../lib/activity.js';
+import { requireAuth, requireCsrf } from '../../middleware/auth.js';
+import { AppError } from '../../middleware/error.js';
+
+const router = Router();
+
+const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
+
+router.get('/accounts', requireAuth, async (_req, res, next) => {
+  try {
+    const accounts = await prisma.socialAccount.findMany({
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        platform: true,
+        name: true,
+        handle: true,
+        pageOrIgId: true,
+        status: true,
+        lastError: true,
+        createdAt: true,
+      },
+    });
+    res.json({ accounts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        platform: z.enum(['instagram', 'facebook']),
+        name: z.string().trim().min(1).max(64),
+        pageOrIgId: z.string().trim().min(1).max(128),
+        accessToken: z.string().trim().min(10),
+      })
+      .parse(req.body);
+
+    const verifyRes = await fetch(
+      `${GRAPH_BASE}/${encodeURIComponent(parsed.pageOrIgId)}?fields=id,name,username&access_token=${encodeURIComponent(
+        parsed.accessToken,
+      )}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+
+    if (!verifyRes.ok) {
+      const errData = (await verifyRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      throw new AppError(
+        400,
+        errData.error?.message || `Meta Graph API rejected token (HTTP ${verifyRes.status})`,
+      );
+    }
+
+    const meta = (await verifyRes.json()) as { username?: string; name?: string };
+    const account = await prisma.socialAccount.create({
+      data: {
+        platform: parsed.platform,
+        name: parsed.name || meta.name || parsed.platform,
+        handle: meta.username ? `@${meta.username}` : null,
+        pageOrIgId: parsed.pageOrIgId,
+        encryptedToken: encryptText(parsed.accessToken),
+        status: 'connected',
+      },
+      select: {
+        id: true,
+        platform: true,
+        name: true,
+        handle: true,
+        pageOrIgId: true,
+        status: true,
+        lastError: true,
+        createdAt: true,
+      },
+    });
+
+    await recordActivity({
+      category: 'system',
+      severity: 'success',
+      action: 'social_connected',
+      message: `Connected ${account.platform} account "${account.name}" via Meta Graph API`,
+    });
+
+    res.status(201).json({ account });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    await prisma.socialAccount.delete({ where: { id: String(req.params.id) } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/conversations', requireAuth, async (req, res, next) => {
+  try {
+    const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Social account not found');
+
+    const token = decryptText(account.encryptedToken);
+    const platformParam = account.platform === 'instagram' ? '&platform=instagram' : '';
+    const r = await fetch(
+      `${GRAPH_BASE}/${encodeURIComponent(account.pageOrIgId)}/conversations?fields=id,updated_time,participants${platformParam}&access_token=${encodeURIComponent(
+        token,
+      )}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+
+    if (!r.ok) {
+      const errData = (await r.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new AppError(502, errData.error?.message || `Graph API returned ${r.status}`);
+    }
+
+    const data = (await r.json()) as {
+      data?: Array<{
+        id: string;
+        updated_time?: string;
+        participants?: { data?: Array<{ id: string; name?: string; username?: string }> };
+      }>;
+    };
+
+    const conversations = (data.data ?? []).map((c) => {
+      const other = c.participants?.data?.find((p) => p.id !== account.pageOrIgId);
+      return {
+        id: c.id,
+        name: other?.name || other?.username || c.id,
+        recipientId: other?.id || null,
+        updatedAt: c.updated_time || null,
+      };
+    });
+
+    res.json({ conversations });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/conversations/:convId/messages', requireAuth, async (req, res, next) => {
+  try {
+    const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Social account not found');
+
+    const token = decryptText(account.encryptedToken);
+    const r = await fetch(
+      `${GRAPH_BASE}/${encodeURIComponent(String(req.params.convId))}?fields=messages{id,message,from,created_time}&access_token=${encodeURIComponent(
+        token,
+      )}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+    if (!r.ok) {
+      throw new AppError(502, `Graph API returned ${r.status}`);
+    }
+    const data = (await r.json()) as {
+      messages?: {
+        data?: Array<{
+          id: string;
+          message?: string;
+          from?: { id: string; name?: string };
+          created_time: string;
+        }>;
+      };
+    };
+
+    const messages = (data.messages?.data ?? [])
+      .map((m) => ({
+        id: m.id,
+        fromMe: m.from?.id === account.pageOrIgId,
+        senderName: m.from?.name || null,
+        body: m.message || '[Attachment]',
+        timestamp: m.created_time,
+      }))
+      .reverse();
+
+    res.json({ messages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Social account not found');
+
+    const { recipientId, text } = z
+      .object({
+        recipientId: z.string().min(1),
+        text: z.string().trim().min(1).max(2000),
+      })
+      .parse(req.body);
+
+    const token = decryptText(account.encryptedToken);
+    const r = await fetch(
+      `${GRAPH_BASE}/${encodeURIComponent(account.pageOrIgId)}/messages?access_token=${encodeURIComponent(
+        token,
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: recipientId },
+          message: { text },
+        }),
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+
+    if (!r.ok) {
+      const errData = (await r.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new AppError(502, errData.error?.message || `Graph API send failed (${r.status})`);
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

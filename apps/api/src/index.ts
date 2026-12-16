@@ -15,6 +15,9 @@ import serverRoutes, { collectServerMetrics } from './modules/server/routes.js';
 import activityRoutes from './modules/activity/routes.js';
 import settingsRoutes from './modules/settings/routes.js';
 import dashboardRoutes from './modules/dashboard/routes.js';
+import mailRoutes from './modules/mail/routes.js';
+import telegramRoutes from './modules/telegram/routes.js';
+import socialRoutes from './modules/social/routes.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -70,6 +73,9 @@ app.use('/api/server', serverRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/mail', mailRoutes);
+app.use('/api/telegram', telegramRoutes);
+app.use('/api/social', socialRoutes);
 
 app.use(errorHandler);
 

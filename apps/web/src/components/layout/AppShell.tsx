@@ -19,15 +19,24 @@ import {
   X,
   ChevronRight,
   CheckCheck,
+  Mail,
 } from 'lucide-react';
 import { DEFAULT_TOOL_DEFINITIONS, type NotificationDTO } from '@nimbus/shared';
 import { apiFetch } from '@/lib/api';
 import { useNimbus } from '@/components/providers/Providers';
-import { NimbusLogo, WhatsAppLogo } from '@/components/brand/NimbusLogo';
+import {
+  InstagramLogo,
+  NimbusLogo,
+  TelegramLogo,
+  WhatsAppLogo,
+} from '@/components/brand/NimbusLogo';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
   { href: '/whatsapp', label: 'WhatsApp', icon: WhatsAppLogo },
+  { href: '/telegram', label: 'Telegram', icon: TelegramLogo },
+  { href: '/mail', label: 'Mail', icon: Mail },
+  { href: '/social', label: 'Instagram & FB', icon: InstagramLogo },
   { href: '/tools', label: 'Tools', icon: Wrench },
   { href: '/server', label: 'Server Manager', icon: Server },
   { href: '/activity', label: 'Activity', icon: Activity },
@@ -87,6 +96,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pageTitle = useMemo(() => {
     if (pathname === '/') return 'Overview';
     if (pathname.startsWith('/whatsapp')) return 'WhatsApp';
+    if (pathname.startsWith('/telegram')) return 'Telegram';
+    if (pathname.startsWith('/mail')) return 'Mail';
+    if (pathname.startsWith('/social')) return 'Instagram & Facebook';
     if (pathname.startsWith('/tools/')) {
       const id = pathname.split('/')[2];
       const tool = DEFAULT_TOOL_DEFINITIONS.find((t) => t.id === id);

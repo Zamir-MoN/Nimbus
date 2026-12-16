@@ -1,0 +1,279 @@
+import { Router } from 'express';
+import { Api, TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma.js';
+import { decryptText, encryptText } from '../../lib/crypto.js';
+import { recordActivity } from '../../lib/activity.js';
+import { requireAuth, requireCsrf } from '../../middleware/auth.js';
+import { AppError } from '../../middleware/error.js';
+
+const router = Router();
+
+interface PendingLogin {
+  client: TelegramClient;
+  phoneNumber: string;
+  phoneCodeHash: string;
+}
+
+const pendingLogins = new Map<string, PendingLogin>();
+const activeClients = new Map<string, TelegramClient>();
+
+function getApiCredentials(bodyApiId?: number, bodyApiHash?: string) {
+  const apiId = bodyApiId || Number(process.env.TELEGRAM_API_ID);
+  const apiHash = bodyApiHash || process.env.TELEGRAM_API_HASH || '';
+  if (!apiId || !apiHash) {
+    throw new AppError(
+      400,
+      'Telegram API ID & API Hash are required (get yours free from https://my.telegram.org)',
+    );
+  }
+  return { apiId, apiHash };
+}
+
+async function getConnectedClient(accountId: string): Promise<TelegramClient> {
+  const existing = activeClients.get(accountId);
+  if (existing && existing.connected) return existing;
+
+  const account = await prisma.telegramAccount.findUnique({ where: { id: accountId } });
+  if (!account || !account.encryptedSession) {
+    throw new AppError(409, 'Telegram account is not paired yet');
+  }
+
+  const { apiId, apiHash } = getApiCredentials();
+  const sessionStr = decryptText(account.encryptedSession);
+  const client = new TelegramClient(new StringSession(sessionStr), apiId, apiHash, {
+    connectionRetries: 3,
+  });
+  await client.connect();
+  activeClients.set(accountId, client);
+  return client;
+}
+
+router.get('/accounts', requireAuth, async (_req, res, next) => {
+  try {
+    const accounts = await prisma.telegramAccount.findMany({
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        label: true,
+        phoneNumber: true,
+        username: true,
+        status: true,
+        lastConnectedAt: true,
+        lastError: true,
+        createdAt: true,
+      },
+    });
+    res.json({ accounts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(64),
+        label: z.string().trim().min(1).max(64),
+      })
+      .parse(req.body);
+
+    const account = await prisma.telegramAccount.create({
+      data: {
+        name: parsed.name,
+        label: parsed.label,
+        status: 'disconnected',
+      },
+    });
+    res.status(201).json({ account });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const client = activeClients.get(id);
+    if (client) {
+      await client.disconnect().catch(() => {});
+      activeClients.delete(id);
+    }
+    pendingLogins.delete(id);
+    await prisma.telegramAccount.delete({ where: { id } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/start-login', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const parsed = z
+      .object({
+        phoneNumber: z.string().trim().min(7).max(20),
+        apiId: z.coerce.number().int().positive().optional(),
+        apiHash: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const { apiId, apiHash } = getApiCredentials(parsed.apiId, parsed.apiHash);
+    const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
+      connectionRetries: 3,
+    });
+    await client.connect();
+
+    const { phoneCodeHash } = await client.sendCode({ apiId, apiHash }, parsed.phoneNumber);
+    pendingLogins.set(id, { client, phoneNumber: parsed.phoneNumber, phoneCodeHash });
+
+    await prisma.telegramAccount.update({
+      where: { id },
+      data: { status: 'connecting', phoneNumber: parsed.phoneNumber, lastError: null },
+    });
+
+    res.json({ ok: true, message: 'OTP code sent to your Telegram app' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/verify-login', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const pending = pendingLogins.get(id);
+    if (!pending) {
+      throw new AppError(400, 'No pending Telegram login found. Start login first.');
+    }
+
+    const { code, password } = z
+      .object({
+        code: z.string().trim().min(4).max(10),
+        password: z.string().optional(),
+      })
+      .parse(req.body);
+
+    try {
+      await pending.client.invoke(
+        new Api.auth.SignIn({
+          phoneNumber: pending.phoneNumber,
+          phoneCodeHash: pending.phoneCodeHash,
+          phoneCode: code,
+        }),
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('SESSION_PASSWORD_NEEDED')) {
+        if (!password) {
+          res.json({ requires2FA: true });
+          return;
+        }
+        await pending.client.signInWithPassword(
+          {
+            apiId: Number(process.env.TELEGRAM_API_ID),
+            apiHash: process.env.TELEGRAM_API_HASH || '',
+          },
+          {
+            password: async () => password,
+            onError: (e) => {
+              throw e;
+            },
+          },
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    const me = (await pending.client.getMe()) as { username?: string; phone?: string };
+    const sessionStr = pending.client.session.save() as unknown as string;
+
+    await prisma.telegramAccount.update({
+      where: { id },
+      data: {
+        status: 'connected',
+        phoneNumber: me.phone || pending.phoneNumber,
+        username: me.username || null,
+        encryptedSession: encryptText(sessionStr),
+        lastConnectedAt: new Date(),
+        lastError: null,
+      },
+    });
+
+    activeClients.set(id, pending.client);
+    pendingLogins.delete(id);
+
+    await recordActivity({
+      category: 'system',
+      severity: 'success',
+      action: 'telegram_connected',
+      message: `Connected Telegram account ${me.username ? `@${me.username}` : pending.phoneNumber}`,
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/dialogs', requireAuth, async (req, res, next) => {
+  try {
+    const client = await getConnectedClient(String(req.params.id));
+    const dialogs = await client.getDialogs({ limit: 40 });
+
+    res.json({
+      dialogs: dialogs.map((d) => ({
+        id: String(d.id),
+        name: d.title || d.name || 'Unknown',
+        isGroup: Boolean(d.isGroup),
+        isChannel: Boolean(d.isChannel),
+        unreadCount: d.unreadCount ?? 0,
+        lastMessageText: d.message?.message || null,
+        lastMessageAt: d.date ? new Date(d.date * 1000).toISOString() : null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/dialogs/:peerId/messages', requireAuth, async (req, res, next) => {
+  try {
+    const client = await getConnectedClient(String(req.params.id));
+    const peerId = String(req.params.peerId);
+    const msgs = await client.getMessages(peerId, { limit: 50 });
+
+    res.json({
+      messages: msgs.reverse().map((m) => ({
+        id: String(m.id),
+        fromMe: Boolean(m.out),
+        body: m.message || '[Media]',
+        timestamp: m.date ? new Date(m.date * 1000).toISOString() : new Date().toISOString(),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const client = await getConnectedClient(String(req.params.id));
+    const { peerId, text } = z
+      .object({
+        peerId: z.string().min(1),
+        text: z.string().trim().min(1).max(4096),
+      })
+      .parse(req.body);
+
+    const sent = await client.sendMessage(peerId, { message: text });
+    res.json({ ok: true, messageId: String(sent.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;
