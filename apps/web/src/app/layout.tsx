@@ -4,9 +4,9 @@ import { Inter, Manrope, JetBrains_Mono } from 'next/font/google';
 import { Providers } from '@/components/providers/Providers';
 import '@/styles/globals.css';
 
-const minecraft = localFont({
-  src: './fonts/Minecraft.ttf',
-  variable: '--font-minecraft',
+const vcrOsdMono = localFont({
+  src: './fonts/VCR_OSD_MONO_1.001.ttf',
+  variable: '--font-vcr',
   display: 'swap',
 });
 
@@ -43,7 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${minecraft.variable} ${inter.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
+      className={`${vcrOsdMono.variable} ${inter.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
       data-theme="dark"
       data-accent="indigo"
       data-animations="true"

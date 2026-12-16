@@ -30,9 +30,9 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['var(--font-minecraft)', 'var(--font-inter)', 'system-ui', 'sans-serif'],
-        display: ['var(--font-minecraft)', 'var(--font-manrope)', 'sans-serif'],
-        mono: ['var(--font-minecraft)', 'var(--font-jetbrains)', 'monospace'],
+        sans: ['var(--font-vcr)', 'var(--font-inter)', 'system-ui', 'sans-serif'],
+        display: ['var(--font-vcr)', 'var(--font-manrope)', 'sans-serif'],
+        mono: ['var(--font-vcr)', 'var(--font-jetbrains)', 'monospace'],
       },
     },
   },
