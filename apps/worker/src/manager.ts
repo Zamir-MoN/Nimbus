@@ -1,3 +1,5 @@
+import fsSync from 'node:fs';
+import path from 'node:path';
 import { workerEnv } from './config/env.js';
 import { BaileysProviderAdapter } from './adapters/baileys.adapter.js';
 import type { WhatsAppProviderAdapter } from './adapters/provider.js';
@@ -127,6 +129,16 @@ export class AccountConnectionManager {
 
       for (const acc of data.accounts) {
         if (acc.autoReconnect && ['connected', 'reconnecting', 'connecting'].includes(acc.status)) {
+          const sessionDir = path.join(workerEnv.WHATSAPP_SESSION_DIR, acc.sessionDirName);
+          const hasLocalCreds =
+            fsSync.existsSync(path.join(sessionDir, 'creds.json.enc')) ||
+            fsSync.existsSync(path.join(sessionDir, 'creds.json'));
+          if (!hasLocalCreds) {
+            console.log(
+              `[Worker] Skipping recovery for ${acc.name} (${acc.id}): no local session credentials on this host`,
+            );
+            continue;
+          }
           console.log(`[Worker] Recovering WhatsApp account: ${acc.name} (${acc.id})`);
           this.connectAccount(acc.id, acc.sessionDirName).catch((err) => {
             console.error(`[Worker] Failed to recover ${acc.id}:`, err);
