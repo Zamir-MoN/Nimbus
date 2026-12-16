@@ -291,7 +291,8 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
           creds: state.creds,
           keys: makeCacheableSignalKeyStore(state.keys, silentLogger),
         },
-        syncFullHistory: false,
+        syncFullHistory: true,
+        shouldSyncHistoryMessage: () => true,
         markOnlineOnConnect: false,
       });
 
