@@ -64,10 +64,14 @@ app.post('/internal/accounts/:id/remove', requireSecret, async (req, res) => {
 
 app.post('/internal/accounts/:id/send', requireSecret, async (req, res) => {
   try {
-    const { chatJid, text } = z
-      .object({ chatJid: z.string().min(3), text: z.string().min(1) })
+    const { chatJid, text, sessionDirName } = z
+      .object({
+        chatJid: z.string().min(3),
+        text: z.string().min(1),
+        sessionDirName: z.string().optional(),
+      })
       .parse(req.body);
-    const result = await manager.sendMessage(req.params.id, chatJid, text);
+    const result = await manager.sendMessage(req.params.id, chatJid, text, sessionDirName);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
@@ -82,6 +86,7 @@ app.post('/internal/accounts/:id/react', requireSecret, async (req, res) => {
         targetMessageId: z.string().min(1),
         targetFromMe: z.boolean().default(false),
         emoji: z.string().max(16),
+        sessionDirName: z.string().optional(),
       })
       .parse(req.body);
     const result = await manager.sendReaction(req.params.id, parsed);
@@ -100,6 +105,7 @@ app.post('/internal/accounts/:id/send-media', requireSecret, async (req, res) =>
         mimeType: z.string().min(1),
         fileName: z.string().optional(),
         caption: z.string().optional(),
+        sessionDirName: z.string().optional(),
       })
       .parse(req.body);
     const result = await manager.sendMediaMessage(req.params.id, parsed);

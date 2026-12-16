@@ -73,33 +73,97 @@ export class AccountConnectionManager {
     this.adapters.delete(accountId);
   }
 
-  async sendMessage(accountId: string, chatJid: string, text: string) {
-    const adapter = this.adapters.get(accountId);
-    if (!adapter) {
-      throw new Error('Account worker instance is not active');
+  private hasLocalSessionCreds(sessionDirName: string): boolean {
+    const sessionDir = path.join(workerEnv.WHATSAPP_SESSION_DIR, sessionDirName);
+    return (
+      fsSync.existsSync(path.join(sessionDir, 'creds.json.enc')) ||
+      fsSync.existsSync(path.join(sessionDir, 'creds.json'))
+    );
+  }
+
+  private async ensureConnectedAdapter(
+    accountId: string,
+    sessionDirName?: string,
+  ): Promise<WhatsAppProviderAdapter> {
+    let adapter = this.adapters.get(accountId);
+    if (adapter && adapter.getStatus() === 'connected') {
+      return adapter;
     }
+
+    let dirName = sessionDirName;
+    if (!dirName) {
+      try {
+        const res = await fetch(`${workerEnv.API_URL}/api/whatsapp/internal/accounts`, {
+          headers: { 'x-worker-secret': workerEnv.WORKER_SHARED_SECRET },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            accounts: Array<{ id: string; sessionDirName: string }>;
+          };
+          dirName = data.accounts.find((a) => a.id === accountId)?.sessionDirName;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (dirName && this.hasLocalSessionCreds(dirName)) {
+      if (!adapter) {
+        await this.connectAccount(accountId, dirName);
+        adapter = this.adapters.get(accountId);
+      } else if (adapter.getStatus() !== 'connected') {
+        await adapter.reconnect();
+      }
+
+      const deadline = Date.now() + 10_000;
+      while (adapter && adapter.getStatus() !== 'connected' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (adapter && adapter.getStatus() === 'connected') {
+        return adapter;
+      }
+    }
+
+    if (dirName && !this.hasLocalSessionCreds(dirName)) {
+      throw new Error(
+        'This WhatsApp session is paired on another server (no session keys on this host). Use that server or click Pair QR here.',
+      );
+    }
+    throw new Error('Account worker instance is not active. Click Reconnect or Pair QR.');
+  }
+
+  async sendMessage(accountId: string, chatJid: string, text: string, sessionDirName?: string) {
+    const adapter = await this.ensureConnectedAdapter(accountId, sessionDirName);
     return adapter.sendTextMessage(chatJid, text);
   }
 
   async sendReaction(
     accountId: string,
-    params: { chatJid: string; targetMessageId: string; targetFromMe: boolean; emoji: string },
+    params: {
+      chatJid: string;
+      targetMessageId: string;
+      targetFromMe: boolean;
+      emoji: string;
+      sessionDirName?: string;
+    },
   ) {
-    const adapter = this.adapters.get(accountId);
-    if (!adapter) {
-      throw new Error('Account worker instance is not active');
-    }
+    const adapter = await this.ensureConnectedAdapter(accountId, params.sessionDirName);
     return adapter.sendReaction(params.chatJid, params.targetMessageId, params.targetFromMe, params.emoji);
   }
 
   async sendMediaMessage(
     accountId: string,
-    params: { chatJid: string; base64: string; mimeType: string; fileName?: string; caption?: string },
+    params: {
+      chatJid: string;
+      base64: string;
+      mimeType: string;
+      fileName?: string;
+      caption?: string;
+      sessionDirName?: string;
+    },
   ) {
-    const adapter = this.adapters.get(accountId);
-    if (!adapter) {
-      throw new Error('Account worker instance is not active');
-    }
+    const adapter = await this.ensureConnectedAdapter(accountId, params.sessionDirName);
     const buffer = Buffer.from(params.base64, 'base64');
     return adapter.sendMediaMessage({
       chatJid: params.chatJid,
@@ -110,13 +174,13 @@ export class AccountConnectionManager {
     });
   }
 
-  async recoverPersistedAccounts() {
+  async recoverPersistedAccounts(attempt = 1): Promise<void> {
     try {
       const res = await fetch(`${workerEnv.API_URL}/api/whatsapp/internal/accounts`, {
         headers: { 'x-worker-secret': workerEnv.WORKER_SHARED_SECRET },
         signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         accounts: Array<{
           id: string;
@@ -129,11 +193,7 @@ export class AccountConnectionManager {
 
       for (const acc of data.accounts) {
         if (acc.autoReconnect && ['connected', 'reconnecting', 'connecting'].includes(acc.status)) {
-          const sessionDir = path.join(workerEnv.WHATSAPP_SESSION_DIR, acc.sessionDirName);
-          const hasLocalCreds =
-            fsSync.existsSync(path.join(sessionDir, 'creds.json.enc')) ||
-            fsSync.existsSync(path.join(sessionDir, 'creds.json'));
-          if (!hasLocalCreds) {
+          if (!this.hasLocalSessionCreds(acc.sessionDirName)) {
             console.log(
               `[Worker] Skipping recovery for ${acc.name} (${acc.id}): no local session credentials on this host`,
             );
@@ -146,7 +206,15 @@ export class AccountConnectionManager {
         }
       }
     } catch (err) {
-      console.warn('[Worker] Could not fetch accounts for recovery yet:', String(err));
+      console.warn(
+        `[Worker] Could not fetch accounts for recovery (attempt ${attempt}/15):`,
+        String(err),
+      );
+      if (attempt < 15) {
+        setTimeout(() => {
+          this.recoverPersistedAccounts(attempt + 1);
+        }, 4000);
+      }
     }
   }
 

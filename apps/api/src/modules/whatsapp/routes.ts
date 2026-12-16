@@ -340,7 +340,10 @@ router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, nex
     }
 
     const parsed = sendWhatsAppMessageSchema.parse(req.body);
-    const result = await callWorker(`/internal/accounts/${account.id}/send`, 'POST', parsed);
+    const result = await callWorker(`/internal/accounts/${account.id}/send`, 'POST', {
+      ...parsed,
+      sessionDirName: account.sessionDirName,
+    });
     res.json(result);
   } catch (err) {
     next(err);
@@ -370,6 +373,7 @@ router.post('/accounts/:id/react', requireAuth, requireCsrf, async (req, res, ne
       targetMessageId,
       targetFromMe: Boolean(targetFromMe),
       emoji: emoji ?? '',
+      sessionDirName: account.sessionDirName,
     });
     res.json(result);
   } catch (err) {
@@ -402,6 +406,7 @@ router.post('/accounts/:id/send-media', requireAuth, requireCsrf, async (req, re
       mimeType,
       fileName,
       caption,
+      sessionDirName: account.sessionDirName,
     });
     res.json(result);
   } catch (err) {
