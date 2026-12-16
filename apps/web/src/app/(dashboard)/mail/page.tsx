@@ -252,6 +252,9 @@ export default function MailPage() {
           const tokenPart = parts.find((p) => p.startsWith('M.') || p.length > 60);
           if (tokenPart) setRefreshToken(tokenPart);
           if (uuidPart) setClientId(uuidPart);
+          if (parts[4] && parts[4].includes('@')) {
+            setRecoveryEmail(parts[4]);
+          }
         }
       }
     }
