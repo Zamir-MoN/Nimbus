@@ -240,6 +240,44 @@ router.get('/accounts/:id/dialogs', requireAuth, async (req, res, next) => {
   }
 });
 
+const avatarCache = new Map<string, { buf: Buffer | null; ts: number }>();
+const mediaCache = new Map<string, { buf: Buffer; mimeType: string; ts: number }>();
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+router.get('/accounts/:id/avatar/:peerId', requireAuth, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const peerId = String(req.params.peerId);
+    const cacheKey = `${id}:${peerId}`;
+    const cached = avatarCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      if (!cached.buf) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.send(cached.buf);
+      return;
+    }
+
+    const client = await getConnectedClient(id);
+    const photo = await client.downloadProfilePhoto(peerId, { isBig: false });
+    const buf = Buffer.isBuffer(photo) && photo.length > 0 ? photo : null;
+    avatarCache.set(cacheKey, { buf, ts: Date.now() });
+
+    if (!buf) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/accounts/:id/dialogs/:peerId/messages', requireAuth, async (req, res, next) => {
   try {
     const client = await getConnectedClient(String(req.params.id));
@@ -247,13 +285,67 @@ router.get('/accounts/:id/dialogs/:peerId/messages', requireAuth, async (req, re
     const msgs = await client.getMessages(peerId, { limit: 50 });
 
     res.json({
-      messages: msgs.reverse().map((m) => ({
-        id: String(m.id),
-        fromMe: Boolean(m.out),
-        body: m.message || '[Media]',
-        timestamp: m.date ? new Date(m.date * 1000).toISOString() : new Date().toISOString(),
-      })),
+      messages: msgs.reverse().map((m) => {
+        const docMime =
+          m.document && 'mimeType' in m.document ? String(m.document.mimeType || '') : '';
+        const isImage = Boolean(m.photo || docMime.startsWith('image/'));
+        const hasMedia = Boolean(m.media);
+        return {
+          id: String(m.id),
+          fromMe: Boolean(m.out),
+          body: m.message || (isImage ? '' : hasMedia ? '[Media]' : ''),
+          hasMedia,
+          isImage,
+          timestamp: m.date ? new Date(m.date * 1000).toISOString() : new Date().toISOString(),
+        };
+      }),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/media/:peerId/:msgId', requireAuth, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const peerId = String(req.params.peerId);
+    const msgId = Number(req.params.msgId);
+    const cacheKey = `${id}:${peerId}:${msgId}`;
+    const cached = mediaCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      res.setHeader('Content-Type', cached.mimeType);
+      res.setHeader('Cache-Control', 'private, max-age=600');
+      res.send(cached.buf);
+      return;
+    }
+
+    const client = await getConnectedClient(id);
+    const msgs = await client.getMessages(peerId, { ids: [msgId] });
+    const msg = msgs[0];
+    if (!msg || !msg.media) {
+      res.status(404).end();
+      return;
+    }
+
+    const downloaded = await client.downloadMedia(msg, {});
+    if (!Buffer.isBuffer(downloaded) || downloaded.length === 0) {
+      res.status(404).end();
+      return;
+    }
+
+    const docMime =
+      msg.document && 'mimeType' in msg.document ? String(msg.document.mimeType || '') : '';
+    const mimeType = docMime || 'image/jpeg';
+
+    if (mediaCache.size > 100) {
+      const oldestKey = mediaCache.keys().next().value;
+      if (oldestKey) mediaCache.delete(oldestKey);
+    }
+    mediaCache.set(cacheKey, { buf: downloaded, mimeType, ts: Date.now() });
+
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.send(downloaded);
   } catch (err) {
     next(err);
   }

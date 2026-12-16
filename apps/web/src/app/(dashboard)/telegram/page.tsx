@@ -15,7 +15,7 @@ import {
   KeyRound,
   RefreshCw,
 } from 'lucide-react';
-import { apiFetch, ApiError } from '@/lib/api';
+import { API_BASE, apiFetch, ApiError } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
 import { TelegramLogo } from '@/components/brand/NimbusLogo';
 import { CountryLabelPicker } from '@/components/whatsapp/CountryLabelPicker';
@@ -44,7 +44,44 @@ interface TelegramMessage {
   id: string;
   fromMe: boolean;
   body: string;
+  hasMedia?: boolean;
+  isImage?: boolean;
   timestamp: string;
+}
+
+function TelegramAvatar({
+  accountId,
+  peerId,
+  isGroup,
+  name,
+}: {
+  accountId: string;
+  peerId: string;
+  isGroup: boolean;
+  name: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [accountId, peerId]);
+
+  if (failed) {
+    return (
+      <div className="w-9 h-9 rounded-full bg-[#2AABEE]/15 text-[#2AABEE] flex items-center justify-center shrink-0">
+        {isGroup ? <Users className="w-4 h-4" /> : <User className="w-4 h-4" />}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={`${API_BASE}/api/telegram/accounts/${accountId}/avatar/${encodeURIComponent(peerId)}`}
+      alt={name}
+      onError={() => setFailed(true)}
+      className="w-9 h-9 rounded-full object-cover bg-[#2AABEE]/15 shrink-0"
+    />
+  );
 }
 
 export default function TelegramPage() {
@@ -343,9 +380,12 @@ export default function TelegramPage() {
                       d.id === selectedPeerId ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-full bg-[#2AABEE]/15 text-[#2AABEE] flex items-center justify-center shrink-0">
-                      {d.isGroup || d.isChannel ? <Users className="w-4 h-4" /> : <User className="w-4 h-4" />}
-                    </div>
+                    <TelegramAvatar
+                      accountId={activeAccount.id}
+                      peerId={d.id}
+                      isGroup={d.isGroup || d.isChannel}
+                      name={d.name}
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-text-primary truncate">{d.name}</span>
@@ -383,6 +423,12 @@ export default function TelegramPage() {
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
+                  <TelegramAvatar
+                    accountId={activeAccount.id}
+                    peerId={activeDialog.id}
+                    isGroup={activeDialog.isGroup || activeDialog.isChannel}
+                    name={activeDialog.name}
+                  />
                   <div className="text-sm font-medium text-text-primary truncate">{activeDialog.name}</div>
                 </div>
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
@@ -395,7 +441,21 @@ export default function TelegramPage() {
                             : 'bg-bg-elevated border border-border-subtle text-text-primary'
                         }`}
                       >
-                        <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                        {m.isImage && (
+                          <a
+                            href={`${API_BASE}/api/telegram/accounts/${activeAccount.id}/media/${encodeURIComponent(selectedPeerId!)}/${m.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block mb-1.5"
+                          >
+                            <img
+                              src={`${API_BASE}/api/telegram/accounts/${activeAccount.id}/media/${encodeURIComponent(selectedPeerId!)}/${m.id}`}
+                              alt="Telegram media"
+                              className="max-w-full max-h-64 rounded-lg object-cover border border-border-subtle"
+                            />
+                          </a>
+                        )}
+                        {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
                         <div className="text-[10px] text-text-muted text-right mt-1">
                           {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </div>
