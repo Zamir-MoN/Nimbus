@@ -9,35 +9,43 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-// 1. Run Prisma migrations with retries (in case Postgres is still starting)
+// 1. Run Prisma migrations with retries (strip -pooler on Neon & disable advisory lock if needed)
+const migrateDbUrl = process.env.DATABASE_URL.replace('-pooler.', '.');
 let migrated = false;
-for (let attempt = 1; attempt <= 5; attempt++) {
+for (let attempt = 1; attempt <= 3; attempt++) {
   try {
-    console.log(`[NIMBUS] Running database migrations (attempt ${attempt}/5)...`);
+    console.log(`[NIMBUS] Running database migrations (attempt ${attempt}/3)...`);
     execSync('node ./node_modules/prisma/build/index.js migrate deploy --schema=apps/api/prisma/schema.prisma', {
       stdio: 'inherit',
+      env: {
+        ...process.env,
+        DATABASE_URL: migrateDbUrl,
+        PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK: '1',
+      },
     });
     migrated = true;
     break;
   } catch (err) {
-    console.warn(`[NIMBUS] Migration attempt ${attempt} failed, retrying in 4s...`);
-    if (attempt < 5) {
-      await new Promise((r) => setTimeout(r, 4000));
+    console.warn(`[NIMBUS] Migration attempt ${attempt} failed, retrying in 3s...`);
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 3000));
     }
   }
 }
 
-if (!migrated) {
-  console.error('[NIMBUS] ERROR: Could not connect to PostgreSQL to run migrations. Check DATABASE_URL.');
-  process.exit(1);
-}
-
-// 2. Run idempotent seed
+// 2. Run idempotent seed (also verifies DB schema is already usable if migrate timed out on advisory lock)
+let dbReady = migrated;
 try {
   console.log('[NIMBUS] Seeding database (if needed)...');
   execSync('node ./node_modules/tsx/dist/cli.mjs apps/api/prisma/seed.ts', { stdio: 'inherit' });
+  dbReady = true;
 } catch (err) {
   console.warn('[NIMBUS] Seed warning (continuing startup):', err instanceof Error ? err.message : String(err));
+}
+
+if (!dbReady) {
+  console.error('[NIMBUS] ERROR: Could not connect to PostgreSQL. Check DATABASE_URL.');
+  process.exit(1);
 }
 
 // 3. Start API (4000), Worker (4001), and Web (3000)
