@@ -25,6 +25,7 @@ import { DEFAULT_TOOL_DEFINITIONS, type NotificationDTO } from '@nimbus/shared';
 import { apiFetch } from '@/lib/api';
 import { useNimbus } from '@/components/providers/Providers';
 import {
+  FacebookLogo,
   InstagramLogo,
   NimbusLogo,
   TelegramLogo,
@@ -36,7 +37,8 @@ const NAV_ITEMS = [
   { href: '/whatsapp', label: 'WhatsApp', icon: WhatsAppLogo },
   { href: '/telegram', label: 'Telegram', icon: TelegramLogo },
   { href: '/mail', label: 'Mail', icon: Mail },
-  { href: '/social', label: 'Instagram & FB', icon: InstagramLogo },
+  { href: '/instagram', label: 'Instagram', icon: InstagramLogo },
+  { href: '/facebook', label: 'Facebook', icon: FacebookLogo },
   { href: '/tools', label: 'Tools', icon: Wrench },
   { href: '/server', label: 'Server Manager', icon: Server },
   { href: '/activity', label: 'Activity', icon: Activity },
@@ -98,6 +100,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (pathname.startsWith('/whatsapp')) return 'WhatsApp';
     if (pathname.startsWith('/telegram')) return 'Telegram';
     if (pathname.startsWith('/mail')) return 'Mail';
+    if (pathname.startsWith('/instagram')) return 'Instagram';
+    if (pathname.startsWith('/facebook')) return 'Facebook';
     if (pathname.startsWith('/social')) return 'Instagram & Facebook';
     if (pathname.startsWith('/tools/')) {
       const id = pathname.split('/')[2];
