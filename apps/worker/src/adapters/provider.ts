@@ -60,6 +60,12 @@ export interface WhatsAppProviderAdapter {
   reconnect(): Promise<void>;
   destroySession(): Promise<void>;
   sendTextMessage(chatJid: string, text: string): Promise<{ messageId: string }>;
+  sendReaction(
+    chatJid: string,
+    targetMessageId: string,
+    targetFromMe: boolean,
+    emoji: string,
+  ): Promise<{ ok: boolean }>;
   sendMediaMessage(params: {
     chatJid: string;
     buffer: Buffer;

@@ -66,10 +66,10 @@ function extractMessageContent(msg: WAMessage): {
   }
   if (m.reactionMessage) {
     return {
-      type: 'text',
-      body: `Reacted ${m.reactionMessage.text || '👍'}`,
+      type: 'reaction',
+      body: m.reactionMessage.text ?? '',
       mediaMimeType: null,
-      mediaFileName: null,
+      mediaFileName: m.reactionMessage.key?.id || null,
       mediaSizeBytes: null,
     };
   }
@@ -688,6 +688,36 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
       console.error('[Baileys] sendTextMessage failed:', err);
       throw err;
     }
+  }
+
+  async sendReaction(chatJid: string, targetMessageId: string, targetFromMe: boolean, emoji: string) {
+    if (!this.socket || this.status !== 'connected') {
+      throw new Error('WhatsApp account is not connected');
+    }
+    const targetJid = await this.resolveRecipientJid(chatJid);
+    await this.socket.sendMessage(targetJid, {
+      react: {
+        text: emoji,
+        key: {
+          remoteJid: targetJid,
+          fromMe: targetFromMe,
+          id: targetMessageId,
+        },
+      },
+    });
+    const ts = new Date().toISOString();
+    await this.callbacks.onMessage({
+      chatJid,
+      messageId: `reaction:${targetMessageId}:me`,
+      fromMe: true,
+      senderJid: 'me',
+      type: 'reaction',
+      body: emoji,
+      mediaFileName: targetMessageId,
+      timestamp: ts,
+      status: 'sent',
+    });
+    return { ok: true };
   }
 
   async sendMediaMessage(params: {

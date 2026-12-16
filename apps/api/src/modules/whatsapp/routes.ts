@@ -274,15 +274,42 @@ router.get('/accounts/:id/chats/:chatJid/messages', requireAuth, async (req, res
     const limit = Math.min(Number(req.query.limit) || 60, 200);
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
-    const messages = await prisma.whatsAppMessage.findMany({
-      where: {
-        accountId: req.params.id,
-        chatJid,
-        ...(search ? { body: { contains: search, mode: 'insensitive' } } : {}),
-      },
-      orderBy: { timestamp: 'desc' },
-      take: limit,
-    });
+    const [messages, reactionRows] = await Promise.all([
+      prisma.whatsAppMessage.findMany({
+        where: {
+          accountId: req.params.id,
+          chatJid,
+          type: { not: 'reaction' },
+          ...(search ? { body: { contains: search, mode: 'insensitive' } } : {}),
+        },
+        orderBy: { timestamp: 'desc' },
+        take: limit,
+      }),
+      prisma.whatsAppMessage.findMany({
+        where: {
+          accountId: req.params.id,
+          chatJid,
+          type: 'reaction',
+        },
+        orderBy: { timestamp: 'asc' },
+      }),
+    ]);
+
+    const reactionsByTarget = new Map<
+      string,
+      Array<{ emoji: string; fromMe: boolean; senderName: string | null }>
+    >();
+    for (const r of reactionRows) {
+      const targetId = r.mediaFileName;
+      if (!targetId || !r.body) continue;
+      const list = reactionsByTarget.get(targetId) ?? [];
+      list.push({
+        emoji: r.body,
+        fromMe: r.fromMe,
+        senderName: r.senderName,
+      });
+      reactionsByTarget.set(targetId, list);
+    }
 
     // Clear unread count when opening chat
     await prisma.whatsAppChat
@@ -296,6 +323,7 @@ router.get('/accounts/:id/chats/:chatJid/messages', requireAuth, async (req, res
       messages: messages.reverse().map((m) => ({
         ...m,
         timestamp: m.timestamp.toISOString(),
+        reactions: reactionsByTarget.get(m.messageId) ?? [],
       })),
     });
   } catch (err) {
@@ -313,6 +341,36 @@ router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, nex
 
     const parsed = sendWhatsAppMessageSchema.parse(req.body);
     const result = await callWorker(`/internal/accounts/${account.id}/send`, 'POST', parsed);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/react', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.whatsAppAccount.findUnique({ where: { id: req.params.id } });
+    if (!account) throw new AppError(404, 'WhatsApp account not found');
+    if (account.status !== 'connected') {
+      throw new AppError(409, 'WhatsApp account is not connected');
+    }
+
+    const { chatJid, targetMessageId, targetFromMe, emoji } = req.body as {
+      chatJid: string;
+      targetMessageId: string;
+      targetFromMe?: boolean;
+      emoji: string;
+    };
+    if (!chatJid || !targetMessageId) {
+      throw new AppError(400, 'chatJid and targetMessageId are required');
+    }
+
+    const result = await callWorker(`/internal/accounts/${account.id}/react`, 'POST', {
+      chatJid,
+      targetMessageId,
+      targetFromMe: Boolean(targetFromMe),
+      emoji: emoji ?? '',
+    });
     res.json(result);
   } catch (err) {
     next(err);
@@ -557,6 +615,47 @@ router.post('/internal/events/contacts', requireWorkerSecret, async (req, res, n
 router.post('/internal/events/message', requireWorkerSecret, async (req, res, next) => {
   try {
     const m = req.body;
+
+    if (m.type === 'reaction' && m.mediaFileName) {
+      const targetMessageId = String(m.mediaFileName);
+      const senderKey = m.senderJid || (m.fromMe ? 'me' : m.chatJid);
+      const reactionId = `reaction:${targetMessageId}:${senderKey}`;
+
+      if (!m.body) {
+        await prisma.whatsAppMessage.deleteMany({
+          where: { accountId: m.accountId, messageId: reactionId },
+        });
+      } else {
+        await prisma.whatsAppMessage.upsert({
+          where: { accountId_messageId: { accountId: m.accountId, messageId: reactionId } },
+          update: {
+            body: String(m.body),
+            timestamp: new Date(m.timestamp),
+          },
+          create: {
+            accountId: m.accountId,
+            chatJid: m.chatJid,
+            messageId: reactionId,
+            fromMe: Boolean(m.fromMe),
+            senderName: m.senderName ?? null,
+            senderJid: m.senderJid ?? null,
+            type: 'reaction',
+            body: String(m.body),
+            mediaFileName: targetMessageId,
+            timestamp: new Date(m.timestamp),
+            status: 'read',
+          },
+        });
+      }
+
+      wsHub.broadcast('whatsapp:message', {
+        accountId: m.accountId,
+        chatJid: m.chatJid,
+        type: 'reaction',
+      });
+      res.json({ ok: true });
+      return;
+    }
 
     const saved = await prisma.whatsAppMessage.upsert({
       where: {

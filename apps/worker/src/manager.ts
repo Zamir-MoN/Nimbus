@@ -79,6 +79,17 @@ export class AccountConnectionManager {
     return adapter.sendTextMessage(chatJid, text);
   }
 
+  async sendReaction(
+    accountId: string,
+    params: { chatJid: string; targetMessageId: string; targetFromMe: boolean; emoji: string },
+  ) {
+    const adapter = this.adapters.get(accountId);
+    if (!adapter) {
+      throw new Error('Account worker instance is not active');
+    }
+    return adapter.sendReaction(params.chatJid, params.targetMessageId, params.targetFromMe, params.emoji);
+  }
+
   async sendMediaMessage(
     accountId: string,
     params: { chatJid: string; base64: string; mimeType: string; fileName?: string; caption?: string },

@@ -61,6 +61,30 @@ export default function WhatsAppPage() {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [reactingId, setReactingId] = useState<string | null>(null);
+
+  async function handleReact(m: WhatsAppMessageDTO, emoji: string) {
+    if (!selectedAccountId || !selectedChatJid) return;
+    const myExisting = (m.reactions ?? []).find((r) => r.fromMe && r.emoji === emoji);
+    const nextEmoji = myExisting ? '' : emoji;
+    setReactingId(null);
+    try {
+      await apiFetch(`/api/whatsapp/accounts/${selectedAccountId}/react`, {
+        method: 'POST',
+        body: JSON.stringify({
+          chatJid: selectedChatJid,
+          targetMessageId: m.messageId,
+          targetFromMe: m.fromMe,
+          emoji: nextEmoji,
+        }),
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['whatsapp', 'messages', selectedAccountId, selectedChatJid],
+      });
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Failed to send reaction');
+    }
+  }
 
   // Attachment state
   const [pendingAttachment, setPendingAttachment] = useState<{
@@ -327,22 +351,20 @@ export default function WhatsAppPage() {
                   setSelectedChatJid(null);
                   setShowContactInfo(false);
                 }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border shrink-0 transition-colors min-h-[40px] ${
-                  active
-                    ? 'bg-accent-primary/15 border-accent-primary/40 text-text-primary'
-                    : 'bg-bg-secondary border-border-subtle text-text-secondary hover:text-text-primary'
-                }`}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border shrink-0 transition-colors min-h-[40px] ${active
+                  ? 'bg-accent-primary/15 border-accent-primary/40 text-text-primary'
+                  : 'bg-bg-secondary border-border-subtle text-text-secondary hover:text-text-primary'
+                  }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    acc.status === 'connected'
-                      ? 'bg-status-success'
-                      : acc.status === 'qr_ready' || acc.status === 'connecting' || acc.status === 'reconnecting'
-                        ? 'bg-status-warning'
-                        : acc.status === 'error' || acc.status === 'expired'
-                          ? 'bg-status-danger'
-                          : 'bg-text-muted'
-                  }`}
+                  className={`w-2 h-2 rounded-full ${acc.status === 'connected'
+                    ? 'bg-status-success'
+                    : acc.status === 'qr_ready' || acc.status === 'connecting' || acc.status === 'reconnecting'
+                      ? 'bg-status-warning'
+                      : acc.status === 'error' || acc.status === 'expired'
+                        ? 'bg-status-danger'
+                        : 'bg-text-muted'
+                    }`}
                 />
                 <span>{acc.name}</span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-elevated text-text-muted">
@@ -461,9 +483,8 @@ export default function WhatsAppPage() {
         <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-15rem)] min-h-[520px]">
           {/* Left Panel: Chat List */}
           <div
-            className={`md:col-span-4 lg:col-span-3 border-r border-border-subtle flex flex-col min-h-0 ${
-              selectedChatJid ? 'hidden md:flex' : 'flex'
-            }`}
+            className={`md:col-span-4 lg:col-span-3 border-r border-border-subtle flex flex-col min-h-0 ${selectedChatJid ? 'hidden md:flex' : 'flex'
+              }`}
           >
             <div className="p-3 border-b border-border-subtle space-y-2.5">
               <div className="flex items-center gap-2">
@@ -492,11 +513,10 @@ export default function WhatsAppPage() {
                   <button
                     key={f}
                     onClick={() => setChatFilter(f)}
-                    className={`px-2.5 py-1 rounded-md capitalize transition-colors ${
-                      chatFilter === f
-                        ? 'bg-accent-primary/15 text-accent-primary font-medium'
-                        : 'text-text-muted hover:text-text-primary'
-                    }`}
+                    className={`px-2.5 py-1 rounded-md capitalize transition-colors ${chatFilter === f
+                      ? 'bg-accent-primary/15 text-accent-primary font-medium'
+                      : 'text-text-muted hover:text-text-primary'
+                      }`}
                   >
                     {f}
                   </button>
@@ -520,9 +540,8 @@ export default function WhatsAppPage() {
                     <button
                       key={chat.id}
                       onClick={() => setSelectedChatJid(chat.jid)}
-                      className={`w-full text-left p-3 flex items-start gap-3 transition-colors min-h-[60px] ${
-                        selected ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
-                      }`}
+                      className={`w-full text-left p-3 flex items-start gap-3 transition-colors min-h-[60px] ${selected ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
+                        }`}
                     >
                       {chat.avatarUrl ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
@@ -570,9 +589,8 @@ export default function WhatsAppPage() {
 
           {/* Middle Panel: Conversation */}
           <div
-            className={`${
-              showContactInfo ? 'md:col-span-5 lg:col-span-6' : 'md:col-span-8 lg:col-span-9'
-            } flex flex-col min-h-0 ${selectedChatJid ? 'flex' : 'hidden md:flex'}`}
+            className={`${showContactInfo ? 'md:col-span-5 lg:col-span-6' : 'md:col-span-8 lg:col-span-9'
+              } flex flex-col min-h-0 ${selectedChatJid ? 'flex' : 'hidden md:flex'}`}
           >
             {!activeChat ? (
               <div className="flex-1 flex items-center justify-center p-6 text-center">
@@ -627,11 +645,10 @@ export default function WhatsAppPage() {
                     />
                     <button
                       onClick={() => setShowContactInfo((s) => !s)}
-                      className={`p-2 rounded-lg border transition-colors ${
-                        showContactInfo
-                          ? 'bg-accent-primary/15 border-accent-primary/40 text-accent-primary'
-                          : 'border-border-subtle text-text-secondary hover:text-text-primary'
-                      }`}
+                      className={`p-2 rounded-lg border transition-colors ${showContactInfo
+                        ? 'bg-accent-primary/15 border-accent-primary/40 text-accent-primary'
+                        : 'border-border-subtle text-text-secondary hover:text-text-primary'
+                        }`}
                       title="Contact info"
                     >
                       <Info className="w-4 h-4" />
@@ -646,18 +663,55 @@ export default function WhatsAppPage() {
                       No messages in this conversation yet.
                     </div>
                   ) : (
-                    messages.map((m) => (
+                    messages.map((m) => {
+                      const groupedReactions = (m.reactions ?? []).reduce<
+                        Array<{ emoji: string; count: number; fromMe: boolean }>
+                      >((acc, r) => {
+                        const existing = acc.find((item) => item.emoji === r.emoji);
+                        if (existing) {
+                          existing.count += 1;
+                          if (r.fromMe) existing.fromMe = true;
+                        } else {
+                          acc.push({ emoji: r.emoji, count: 1, fromMe: r.fromMe });
+                        }
+                        return acc;
+                      }, []);
+
+                      return (
                       <div
                         key={m.id}
-                        className={`group flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}
+                        className={`group flex ${m.fromMe ? 'justify-end' : 'justify-start'} ${
+                          groupedReactions.length > 0 ? 'mb-3.5' : ''
+                        }`}
                       >
                         <div
-                          className={`relative max-w-[85%] sm:max-w-[70%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
-                            m.fromMe
-                              ? 'bg-accent-primary/20 border border-accent-primary/30 text-text-primary'
-                              : 'bg-bg-elevated border border-border-subtle text-text-primary'
-                          }`}
+                          className={`relative max-w-[85%] sm:max-w-[70%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${m.fromMe
+                            ? 'bg-accent-primary/20 border border-accent-primary/30 text-text-primary'
+                            : 'bg-bg-elevated border border-border-subtle text-text-primary'
+                            }`}
                         >
+                          {/* Hover Quick Reaction Picker */}
+                          <div
+                            className={`absolute -top-8 ${
+                              m.fromMe ? 'right-0' : 'left-0'
+                            } z-20 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-bg-elevated border border-border-subtle shadow-lg transition-opacity ${
+                              reactingId === m.id
+                                ? 'opacity-100 pointer-events-auto'
+                                : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
+                            }`}
+                          >
+                            {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => handleReact(m, emoji)}
+                                className="w-6 h-6 rounded-full hover:bg-white/10 flex items-center justify-center text-sm leading-none"
+                                title={`React ${emoji}`}
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
                           {!m.fromMe && activeChat.isGroup && m.senderName && (
                             <div className="text-[10px] font-semibold text-accent-secondary mb-0.5">
                               {m.senderName}
@@ -763,9 +817,34 @@ export default function WhatsAppPage() {
                               </span>
                             )}
                           </div>
+
+                          {/* WhatsApp-style Reaction Pill */}
+                          {groupedReactions.length > 0 && (
+                            <div
+                              className={`absolute -bottom-3 ${
+                                m.fromMe ? 'right-2' : 'left-2'
+                              } flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-bg-card border border-border-subtle shadow-md text-[11px]`}
+                            >
+                              {groupedReactions.map((r) => (
+                                <button
+                                  key={r.emoji}
+                                  type="button"
+                                  onClick={() => handleReact(m, r.emoji)}
+                                  className={`inline-flex items-center gap-0.5 rounded-full px-1 ${
+                                    r.fromMe ? 'text-accent-primary' : 'text-text-primary'
+                                  }`}
+                                  title={r.fromMe ? 'Click to remove your reaction' : 'Click to react'}
+                                >
+                                  <span>{r.emoji}</span>
+                                  {r.count > 1 && <span className="text-[10px]">{r.count}</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                   <div ref={messagesEndRef} />
                 </div>

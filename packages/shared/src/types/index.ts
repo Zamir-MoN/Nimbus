@@ -37,7 +37,13 @@ export interface WhatsAppChatDTO {
   participantCount?: number;
 }
 
-export type WhatsAppMessageType = 'text' | 'image' | 'document' | 'audio' | 'video' | 'sticker' | 'system';
+export type WhatsAppMessageType = 'text' | 'image' | 'document' | 'audio' | 'video' | 'sticker' | 'system' | 'reaction';
+
+export interface WhatsAppReactionDTO {
+  emoji: string;
+  fromMe: boolean;
+  senderName: string | null;
+}
 
 export interface WhatsAppMessageDTO {
   id: string;
@@ -55,6 +61,7 @@ export interface WhatsAppMessageDTO {
   mediaUrl: string | null;
   timestamp: string;
   status: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
+  reactions?: WhatsAppReactionDTO[];
 }
 
 export type ToolCategory = 'files' | 'osint';

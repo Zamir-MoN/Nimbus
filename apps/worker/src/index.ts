@@ -74,6 +74,23 @@ app.post('/internal/accounts/:id/send', requireSecret, async (req, res) => {
   }
 });
 
+app.post('/internal/accounts/:id/react', requireSecret, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        chatJid: z.string().min(3),
+        targetMessageId: z.string().min(1),
+        targetFromMe: z.boolean().default(false),
+        emoji: z.string().max(16),
+      })
+      .parse(req.body);
+    const result = await manager.sendReaction(req.params.id, parsed);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.post('/internal/accounts/:id/send-media', requireSecret, async (req, res) => {
   try {
     const parsed = z
