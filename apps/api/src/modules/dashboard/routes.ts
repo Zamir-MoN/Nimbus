@@ -7,27 +7,45 @@ const router = Router();
 
 router.get('/overview', requireAuth, async (_req, res, next) => {
   try {
-    const [accounts, toolsCount, recentActivity, unreadNotifications, serverMetrics] =
-      await Promise.all([
-        prisma.whatsAppAccount.findMany({
-          orderBy: { createdAt: 'asc' },
-          select: {
-            id: true,
-            name: true,
-            label: true,
-            phoneNumber: true,
-            status: true,
-            lastConnectedAt: true,
-          },
-        }),
-        prisma.toolRegistry.count({ where: { enabled: true } }),
-        prisma.activityLog.findMany({
-          orderBy: { createdAt: 'desc' },
-          take: 8,
-        }),
-        prisma.notification.count({ where: { read: false } }),
-        collectServerMetrics(),
-      ]);
+    const [
+      accounts,
+      telegramAccounts,
+      mailCount,
+      socialAccounts,
+      toolsCount,
+      recentActivity,
+      unreadNotifications,
+      serverMetrics,
+    ] = await Promise.all([
+      prisma.whatsAppAccount.findMany({
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          label: true,
+          phoneNumber: true,
+          status: true,
+          lastConnectedAt: true,
+        },
+      }),
+      prisma.telegramAccount.findMany({
+        select: { id: true, status: true },
+      }),
+      prisma.mailAccount.count(),
+      prisma.socialAccount.findMany({
+        select: { id: true, platform: true },
+      }),
+      prisma.toolRegistry.count({ where: { enabled: true } }),
+      prisma.activityLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+      prisma.notification.count({ where: { read: false } }),
+      collectServerMetrics(),
+    ]);
+
+    const igCount = socialAccounts.filter((s) => s.platform === 'instagram').length;
+    const fbCount = socialAccounts.filter((s) => s.platform === 'facebook').length;
 
     res.json({
       overview: {
@@ -38,6 +56,18 @@ router.get('/overview', requireAuth, async (_req, res, next) => {
             ...a,
             lastConnectedAt: a.lastConnectedAt?.toISOString() ?? null,
           })),
+        },
+        telegram: {
+          total: telegramAccounts.length,
+          connected: telegramAccounts.filter((t) => t.status === 'connected').length,
+        },
+        mail: {
+          total: mailCount,
+        },
+        social: {
+          instagram: igCount,
+          facebook: fbCount,
+          total: socialAccounts.length,
         },
         tools: {
           activeCount: toolsCount,
