@@ -369,6 +369,8 @@ export default function SocialPage() {
               <input
                 type="text"
                 required
+                autoComplete="off"
+                name="meta_page_or_ig_id"
                 value={pageOrIgId}
                 onChange={(e) => setPageOrIgId(e.target.value)}
                 placeholder="17841400..."
@@ -380,6 +382,8 @@ export default function SocialPage() {
               <input
                 type="password"
                 required
+                autoComplete="new-password"
+                name="meta_graph_token"
                 value={accessToken}
                 onChange={(e) => setAccessToken(e.target.value)}
                 placeholder="EAAG..."
