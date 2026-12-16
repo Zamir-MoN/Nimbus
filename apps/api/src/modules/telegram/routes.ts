@@ -14,6 +14,8 @@ interface PendingLogin {
   client: TelegramClient;
   phoneNumber: string;
   phoneCodeHash: string;
+  apiId: number;
+  apiHash: string;
 }
 
 const pendingLogins = new Map<string, PendingLogin>();
@@ -40,8 +42,26 @@ async function getConnectedClient(accountId: string): Promise<TelegramClient> {
     throw new AppError(409, 'Telegram account is not paired yet');
   }
 
-  const { apiId, apiHash } = getApiCredentials();
-  const sessionStr = decryptText(account.encryptedSession);
+  const decrypted = decryptText(account.encryptedSession);
+  let sessionStr = decrypted;
+  let storedApiId: number | undefined;
+  let storedApiHash: string | undefined;
+  try {
+    const parsed = JSON.parse(decrypted) as {
+      session?: string;
+      apiId?: number;
+      apiHash?: string;
+    };
+    if (parsed && typeof parsed === 'object' && parsed.session) {
+      sessionStr = parsed.session;
+      storedApiId = parsed.apiId;
+      storedApiHash = parsed.apiHash;
+    }
+  } catch {
+    // legacy plain session string
+  }
+
+  const { apiId, apiHash } = getApiCredentials(storedApiId, storedApiHash);
   const client = new TelegramClient(new StringSession(sessionStr), apiId, apiHash, {
     connectionRetries: 3,
   });
@@ -128,7 +148,7 @@ router.post('/accounts/:id/start-login', requireAuth, requireCsrf, async (req, r
     await client.connect();
 
     const { phoneCodeHash } = await client.sendCode({ apiId, apiHash }, parsed.phoneNumber);
-    pendingLogins.set(id, { client, phoneNumber: parsed.phoneNumber, phoneCodeHash });
+    pendingLogins.set(id, { client, phoneNumber: parsed.phoneNumber, phoneCodeHash, apiId, apiHash });
 
     await prisma.telegramAccount.update({
       where: { id },
@@ -173,8 +193,8 @@ router.post('/accounts/:id/verify-login', requireAuth, requireCsrf, async (req, 
         }
         await pending.client.signInWithPassword(
           {
-            apiId: Number(process.env.TELEGRAM_API_ID),
-            apiHash: process.env.TELEGRAM_API_HASH || '',
+            apiId: pending.apiId,
+            apiHash: pending.apiHash,
           },
           {
             password: async () => password,
@@ -197,7 +217,13 @@ router.post('/accounts/:id/verify-login', requireAuth, requireCsrf, async (req, 
         status: 'connected',
         phoneNumber: me.phone || pending.phoneNumber,
         username: me.username || null,
-        encryptedSession: encryptText(sessionStr),
+        encryptedSession: encryptText(
+          JSON.stringify({
+            session: sessionStr,
+            apiId: pending.apiId,
+            apiHash: pending.apiHash,
+          }),
+        ),
         lastConnectedAt: new Date(),
         lastError: null,
       },

@@ -370,7 +370,35 @@ export default function TelegramPage() {
                   Click <strong>Connect Phone</strong> above to sign in with OTP.
                 </div>
               ) : dialogsQuery.isLoading ? (
-                <div className="p-4 text-xs text-text-muted">Loading dialogs...</div>
+                <div className="p-4 text-xs text-text-muted flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading dialogs...
+                </div>
+              ) : dialogsQuery.isError ? (
+                <div className="p-4 text-xs space-y-2.5">
+                  <div className="text-status-danger">
+                    {dialogsQuery.error instanceof Error
+                      ? dialogsQuery.error.message
+                      : 'Failed to load Telegram chats'}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => dialogsQuery.refetch()}
+                      className="px-2.5 py-1.5 rounded-md bg-bg-elevated border border-border-subtle text-text-primary text-[11px]"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      onClick={() => {
+                        setLoginAccount(activeAccount);
+                        setPhone(activeAccount.phoneNumber || '');
+                        setOtpStep('phone');
+                      }}
+                      className="px-2.5 py-1.5 rounded-md bg-accent-primary text-bg-primary text-[11px] font-medium"
+                    >
+                      Reconnect
+                    </button>
+                  </div>
+                </div>
               ) : (
                 dialogs.map((d) => (
                   <button
