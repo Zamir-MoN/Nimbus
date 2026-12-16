@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { decryptText, encryptText } from '../../lib/crypto.js';
+import { generateCurrentTotp } from '../../lib/totp.js';
 import { recordActivity } from '../../lib/activity.js';
 import { requireAuth, requireCsrf } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/error.js';
@@ -42,10 +43,15 @@ const MAIL_PRESETS: Record<
 };
 
 const createMailSchema = z.object({
+  mode: z.enum(['imap', 'vault']).default('imap'),
   name: z.string().trim().min(1).max(64),
   provider: z.enum(['gmail', 'outlook', 'hotmail', 'yahoo', 'icloud', 'custom']),
   email: z.string().email(),
-  password: z.string().min(1),
+  password: z.string().optional().default(''),
+  phoneNumber: z.string().trim().max(40).optional(),
+  totpSecret: z.string().max(256).optional(),
+  backupCodes: z.string().max(4096).optional(),
+  webUrl: z.string().max(512).optional(),
   imapHost: z.string().optional(),
   imapPort: z.coerce.number().int().positive().optional(),
   smtpHost: z.string().optional(),
@@ -72,7 +78,7 @@ function createImapClient(acc: {
 
 router.get('/accounts', requireAuth, async (_req, res, next) => {
   try {
-    const accounts = await prisma.mailAccount.findMany({
+    const rows = await prisma.mailAccount.findMany({
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
@@ -83,11 +89,47 @@ router.get('/accounts', requireAuth, async (_req, res, next) => {
         imapPort: true,
         smtpHost: true,
         smtpPort: true,
+        encryptedPassword: true,
         status: true,
         lastCheckedAt: true,
         lastError: true,
         createdAt: true,
       },
+    });
+    const accounts = rows.map(({ encryptedPassword, ...rest }) => {
+      let phoneNumber = '';
+      let hasPassword = false;
+      let hasBackup = false;
+      let hasTotp = false;
+      let webUrl = '';
+      if (rest.status === 'vault') {
+        try {
+          const parsed = JSON.parse(decryptText(encryptedPassword)) as {
+            phoneNumber?: string;
+            password?: string;
+            backupCodes?: string;
+            totpSecret?: string;
+            webUrl?: string;
+          };
+          if (parsed && typeof parsed === 'object') {
+            phoneNumber = parsed.phoneNumber || '';
+            hasPassword = Boolean(parsed.password);
+            hasBackup = Boolean(parsed.backupCodes);
+            hasTotp = Boolean(parsed.totpSecret);
+            webUrl = parsed.webUrl || '';
+          }
+        } catch {
+          hasPassword = Boolean(encryptedPassword);
+        }
+      }
+      return {
+        ...rest,
+        phoneNumber,
+        hasPassword,
+        hasBackup,
+        hasTotp,
+        webUrl,
+      };
     });
     res.json({ accounts });
   } catch (err) {
@@ -98,6 +140,58 @@ router.get('/accounts', requireAuth, async (_req, res, next) => {
 router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
   try {
     const parsed = createMailSchema.parse(req.body);
+
+    if (parsed.mode === 'vault') {
+      if (parsed.totpSecret) {
+        try {
+          generateCurrentTotp(parsed.totpSecret);
+        } catch {
+          throw new AppError(400, 'Invalid Base32 2FA secret key');
+        }
+      }
+      const vaultPayload = JSON.stringify({
+        password: parsed.password || '',
+        phoneNumber: parsed.phoneNumber || '',
+        totpSecret: parsed.totpSecret || '',
+        backupCodes: parsed.backupCodes || '',
+        webUrl: parsed.webUrl || '',
+      });
+      const account = await prisma.mailAccount.create({
+        data: {
+          name: parsed.name,
+          provider: parsed.provider,
+          email: parsed.email,
+          imapHost: 'vault',
+          imapPort: 993,
+          smtpHost: 'vault',
+          smtpPort: 587,
+          encryptedPassword: encryptText(vaultPayload),
+          status: 'vault',
+          lastCheckedAt: new Date(),
+        },
+        select: {
+          id: true,
+          name: true,
+          provider: true,
+          email: true,
+          imapHost: true,
+          imapPort: true,
+          smtpHost: true,
+          smtpPort: true,
+          status: true,
+          lastCheckedAt: true,
+          lastError: true,
+          createdAt: true,
+        },
+      });
+      res.status(201).json({ account });
+      return;
+    }
+
+    if (!parsed.password) {
+      throw new AppError(400, 'App Password is required for IMAP connection');
+    }
+
     const preset = MAIL_PRESETS[parsed.provider];
     const imapHost = parsed.imapHost || preset?.imapHost;
     const imapPort = parsed.imapPort || preset?.imapPort || 993;
@@ -120,10 +214,14 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
       await client.connect();
       await client.logout();
     } catch (err) {
-      throw new AppError(
-        400,
-        `IMAP login failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('login is disabled')) {
+        throw new AppError(
+          400,
+          'Microsoft disabled IMAP passwords for Outlook/Hotmail. Switch to the "Vault & Open" tab to save this mailbox.',
+        );
+      }
+      throw new AppError(400, `IMAP login failed: ${msg}`);
     }
 
     const account = await prisma.mailAccount.create({
@@ -163,6 +261,145 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
     });
 
     res.status(201).json({ account });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const existing = await prisma.mailAccount.findUnique({ where: { id } });
+    if (!existing) throw new AppError(404, 'Mail account not found');
+
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(64).optional(),
+        provider: z.enum(['gmail', 'outlook', 'hotmail', 'yahoo', 'icloud', 'custom']).optional(),
+        email: z.string().email().optional(),
+        phoneNumber: z.string().trim().max(40).optional(),
+        password: z.string().max(256).optional(),
+        totpSecret: z.string().max(256).optional(),
+        backupCodes: z.string().max(4096).optional(),
+        webUrl: z.string().max(512).optional(),
+      })
+      .parse(req.body);
+
+    if (parsed.totpSecret) {
+      try {
+        generateCurrentTotp(parsed.totpSecret);
+      } catch {
+        throw new AppError(400, 'Invalid Base32 2FA secret key');
+      }
+    }
+
+    let prev = {
+      password: '',
+      phoneNumber: '',
+      totpSecret: '',
+      backupCodes: '',
+      webUrl: '',
+    };
+    try {
+      const raw = decryptText(existing.encryptedPassword);
+      const obj = JSON.parse(raw) as Partial<typeof prev>;
+      if (obj && typeof obj === 'object') {
+        prev = { ...prev, ...obj };
+      } else {
+        prev.password = raw;
+      }
+    } catch {
+      // ignore
+    }
+
+    const updatedPayload = JSON.stringify({
+      password: parsed.password !== undefined ? parsed.password : prev.password,
+      phoneNumber: parsed.phoneNumber !== undefined ? parsed.phoneNumber : prev.phoneNumber,
+      totpSecret: parsed.totpSecret !== undefined ? parsed.totpSecret : prev.totpSecret,
+      backupCodes: parsed.backupCodes !== undefined ? parsed.backupCodes : prev.backupCodes,
+      webUrl: parsed.webUrl !== undefined ? parsed.webUrl : prev.webUrl,
+    });
+
+    const updated = await prisma.mailAccount.update({
+      where: { id },
+      data: {
+        name: parsed.name ?? existing.name,
+        provider: parsed.provider ?? existing.provider,
+        email: parsed.email ?? existing.email,
+        encryptedPassword:
+          existing.status === 'vault' ? encryptText(updatedPayload) : existing.encryptedPassword,
+      },
+      select: {
+        id: true,
+        name: true,
+        provider: true,
+        email: true,
+        status: true,
+      },
+    });
+    res.json({ account: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.mailAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Mail account not found');
+    const raw = decryptText(account.encryptedPassword);
+    let phoneNumber = '';
+    let password = raw;
+    let totpSecret = '';
+    let backupCodes = '';
+    let webUrl = '';
+    try {
+      const parsed = JSON.parse(raw) as {
+        phoneNumber?: string;
+        password?: string;
+        totpSecret?: string;
+        backupCodes?: string;
+        webUrl?: string;
+      };
+      if (parsed && typeof parsed === 'object') {
+        phoneNumber = parsed.phoneNumber || '';
+        password = parsed.password || '';
+        totpSecret = parsed.totpSecret || '';
+        backupCodes = parsed.backupCodes || '';
+        webUrl = parsed.webUrl || '';
+      }
+    } catch {
+      // legacy plain string
+    }
+    res.json({
+      email: account.email,
+      phoneNumber,
+      password,
+      totpSecret,
+      backupCodes,
+      webUrl,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/accounts/:id/totp', requireAuth, async (req, res, next) => {
+  try {
+    const account = await prisma.mailAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Mail account not found');
+    const raw = decryptText(account.encryptedPassword);
+    let totpSecret = '';
+    try {
+      const parsed = JSON.parse(raw) as { totpSecret?: string };
+      totpSecret = parsed.totpSecret || '';
+    } catch {
+      totpSecret = '';
+    }
+    if (!totpSecret) {
+      throw new AppError(404, 'No 2FA secret configured for this mailbox');
+    }
+    res.json(generateCurrentTotp(totpSecret));
   } catch (err) {
     next(err);
   }
