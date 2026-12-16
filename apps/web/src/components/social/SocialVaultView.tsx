@@ -51,6 +51,7 @@ interface SocialMessage {
   fromMe: boolean;
   senderName: string | null;
   body: string;
+  attachments?: Array<{ type: 'image' | 'video' | 'file'; url: string }>;
   timestamp: string;
 }
 
@@ -756,7 +757,43 @@ export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram'
                               {msg.senderName}
                             </div>
                           )}
-                          <div className="whitespace-pre-wrap break-words">{msg.body}</div>
+                          {(msg.attachments ?? []).map((att, idx) =>
+                            att.type === 'image' ? (
+                              <a
+                                key={idx}
+                                href={att.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block mb-1.5"
+                              >
+                                <img
+                                  src={att.url}
+                                  alt="Attachment"
+                                  className="max-w-full max-h-64 rounded-lg object-cover border border-border-subtle"
+                                />
+                              </a>
+                            ) : att.type === 'video' ? (
+                              <video
+                                key={idx}
+                                controls
+                                preload="metadata"
+                                playsInline
+                                src={att.url}
+                                className="max-w-full max-h-72 rounded-lg border border-border-subtle mb-1.5 bg-black"
+                              />
+                            ) : (
+                              <a
+                                key={idx}
+                                href={att.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-block underline text-[11px] mb-1"
+                              >
+                                Open attachment
+                              </a>
+                            ),
+                          )}
+                          {msg.body && <div className="whitespace-pre-wrap break-words">{msg.body}</div>}
                           <div className={`text-[10px] mt-1 ${msg.fromMe ? 'text-bg-primary/70' : 'text-text-muted'}`}>
                             {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </div>

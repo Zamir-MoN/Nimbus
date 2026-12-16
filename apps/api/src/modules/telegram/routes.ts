@@ -314,14 +314,18 @@ router.get('/accounts/:id/dialogs/:peerId/messages', requireAuth, async (req, re
       messages: msgs.reverse().map((m) => {
         const docMime =
           m.document && 'mimeType' in m.document ? String(m.document.mimeType || '') : '';
+        const isVideo = Boolean(m.video || docMime.startsWith('video/'));
+        const isAudio = Boolean(m.audio || m.voice || docMime.startsWith('audio/'));
         const isImage = Boolean(m.photo || docMime.startsWith('image/'));
         const hasMedia = Boolean(m.media);
         return {
           id: String(m.id),
           fromMe: Boolean(m.out),
-          body: m.message || (isImage ? '' : hasMedia ? '[Media]' : ''),
+          body: m.message || (hasMedia && !isImage && !isVideo && !isAudio ? '[Media]' : ''),
           hasMedia,
           isImage,
+          isVideo,
+          isAudio,
           timestamp: m.date ? new Date(m.date * 1000).toISOString() : new Date().toISOString(),
         };
       }),
@@ -337,41 +341,62 @@ router.get('/accounts/:id/media/:peerId/:msgId', requireAuth, async (req, res, n
     const peerId = String(req.params.peerId);
     const msgId = Number(req.params.msgId);
     const cacheKey = `${id}:${peerId}:${msgId}`;
-    const cached = mediaCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      res.setHeader('Content-Type', cached.mimeType);
-      res.setHeader('Cache-Control', 'private, max-age=600');
-      res.send(cached.buf);
-      return;
+    let entry = mediaCache.get(cacheKey);
+    if (!entry || Date.now() - entry.ts >= CACHE_TTL_MS) {
+      const client = await getConnectedClient(id);
+      const msgs = await client.getMessages(peerId, { ids: [msgId] });
+      const msg = msgs[0];
+      if (!msg || !msg.media) {
+        res.status(404).end();
+        return;
+      }
+
+      const downloaded = await client.downloadMedia(msg, {});
+      if (!Buffer.isBuffer(downloaded) || downloaded.length === 0) {
+        res.status(404).end();
+        return;
+      }
+
+      const docMime =
+        msg.document && 'mimeType' in msg.document ? String(msg.document.mimeType || '') : '';
+      const mimeType =
+        docMime ||
+        (msg.video
+          ? 'video/mp4'
+          : msg.voice
+            ? 'audio/ogg'
+            : msg.audio
+              ? 'audio/mpeg'
+              : 'image/jpeg');
+
+      if (mediaCache.size > 60) {
+        const oldestKey = mediaCache.keys().next().value;
+        if (oldestKey) mediaCache.delete(oldestKey);
+      }
+      entry = { buf: downloaded, mimeType, ts: Date.now() };
+      mediaCache.set(cacheKey, entry);
     }
 
-    const client = await getConnectedClient(id);
-    const msgs = await client.getMessages(peerId, { ids: [msgId] });
-    const msg = msgs[0];
-    if (!msg || !msg.media) {
-      res.status(404).end();
-      return;
-    }
-
-    const downloaded = await client.downloadMedia(msg, {});
-    if (!Buffer.isBuffer(downloaded) || downloaded.length === 0) {
-      res.status(404).end();
-      return;
-    }
-
-    const docMime =
-      msg.document && 'mimeType' in msg.document ? String(msg.document.mimeType || '') : '';
-    const mimeType = docMime || 'image/jpeg';
-
-    if (mediaCache.size > 100) {
-      const oldestKey = mediaCache.keys().next().value;
-      if (oldestKey) mediaCache.delete(oldestKey);
-    }
-    mediaCache.set(cacheKey, { buf: downloaded, mimeType, ts: Date.now() });
-
-    res.setHeader('Content-Type', mimeType);
+    const total = entry.buf.length;
+    const range = req.headers.range;
+    res.setHeader('Content-Type', entry.mimeType);
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'private, max-age=600');
-    res.send(downloaded);
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : total - 1;
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', chunkSize);
+      res.send(entry.buf.subarray(start, end + 1));
+      return;
+    }
+
+    res.setHeader('Content-Length', total);
+    res.send(entry.buf);
   } catch (err) {
     next(err);
   }

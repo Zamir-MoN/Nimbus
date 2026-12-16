@@ -46,6 +46,8 @@ interface TelegramMessage {
   body: string;
   hasMedia?: boolean;
   isImage?: boolean;
+  isVideo?: boolean;
+  isAudio?: boolean;
   timestamp: string;
 }
 
@@ -481,6 +483,33 @@ export default function TelegramPage() {
                               alt="Telegram media"
                               className="max-w-full max-h-64 rounded-lg object-cover border border-border-subtle"
                             />
+                          </a>
+                        )}
+                        {m.isVideo && (
+                          <video
+                            controls
+                            preload="metadata"
+                            playsInline
+                            src={`${API_BASE}/api/telegram/accounts/${activeAccount.id}/media/${encodeURIComponent(selectedPeerId!)}/${m.id}`}
+                            className="max-w-full max-h-72 rounded-lg border border-border-subtle mb-1.5 bg-black"
+                          />
+                        )}
+                        {m.isAudio && (
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={`${API_BASE}/api/telegram/accounts/${activeAccount.id}/media/${encodeURIComponent(selectedPeerId!)}/${m.id}`}
+                            className="max-w-full h-9 mb-1.5"
+                          />
+                        )}
+                        {m.hasMedia && !m.isImage && !m.isVideo && !m.isAudio && (
+                          <a
+                            href={`${API_BASE}/api/telegram/accounts/${activeAccount.id}/media/${encodeURIComponent(selectedPeerId!)}/${m.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] underline text-accent-primary mb-1"
+                          >
+                            Download attachment
                           </a>
                         )}
                         {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}

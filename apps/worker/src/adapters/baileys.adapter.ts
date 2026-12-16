@@ -20,7 +20,7 @@ import type {
 } from './provider.js';
 
 const silentLogger = pino({ level: 'silent' });
-const MAX_INLINE_MEDIA_BYTES = 3 * 1024 * 1024; // 3 MB
+const MAX_INLINE_MEDIA_BYTES = 15 * 1024 * 1024; // 15 MB
 
 function unwrapMessage(m: proto.IMessage | null | undefined): proto.IMessage | null {
   if (!m) return null;

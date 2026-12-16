@@ -399,7 +399,7 @@ router.get('/accounts/:id/conversations/:convId/messages', requireAuth, async (r
 
     const token = decryptText(account.encryptedToken);
     const r = await fetch(
-      `${GRAPH_BASE}/${encodeURIComponent(String(req.params.convId))}?fields=messages{id,message,from,created_time}&access_token=${encodeURIComponent(
+      `${GRAPH_BASE}/${encodeURIComponent(String(req.params.convId))}?fields=messages{id,message,from,created_time,attachments{mime_type,file_url,image_data,video_data}}&access_token=${encodeURIComponent(
         token,
       )}`,
       { signal: AbortSignal.timeout(8000) },
@@ -414,18 +414,44 @@ router.get('/accounts/:id/conversations/:convId/messages', requireAuth, async (r
           message?: string;
           from?: { id: string; name?: string };
           created_time: string;
+          attachments?: {
+            data?: Array<{
+              mime_type?: string;
+              file_url?: string;
+              image_data?: { url?: string };
+              video_data?: { url?: string };
+            }>;
+          };
         }>;
       };
     };
 
     const messages = (data.messages?.data ?? [])
-      .map((m) => ({
-        id: m.id,
-        fromMe: m.from?.id === account.pageOrIgId,
-        senderName: m.from?.name || null,
-        body: m.message || '[Attachment]',
-        timestamp: m.created_time,
-      }))
+      .map((m) => {
+        const attachments = (m.attachments?.data ?? [])
+          .map((att) => {
+            const url = att.image_data?.url || att.video_data?.url || att.file_url || '';
+            if (!url) return null;
+            const mime = att.mime_type || '';
+            const type =
+              att.video_data?.url || mime.startsWith('video/')
+                ? 'video'
+                : att.image_data?.url || mime.startsWith('image/')
+                  ? 'image'
+                  : 'file';
+            return { type, url };
+          })
+          .filter((a): a is { type: 'image' | 'video' | 'file'; url: string } => a !== null);
+
+        return {
+          id: m.id,
+          fromMe: m.from?.id === account.pageOrIgId,
+          senderName: m.from?.name || null,
+          body: m.message || (attachments.length > 0 ? '' : '[Attachment]'),
+          attachments,
+          timestamp: m.created_time,
+        };
+      })
       .reverse();
 
     res.json({ messages });
