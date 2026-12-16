@@ -186,6 +186,28 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
     return path.join(this.sessionBaseDir, this.sessionDirName);
   }
 
+  private async resolveInlineMediaUrl(
+    msg: WAMessage,
+    content: ReturnType<typeof extractMessageContent>,
+  ): Promise<string | null> {
+    if (
+      !content.hasDownloadableMedia ||
+      !content.mediaMimeType ||
+      (content.mediaSizeBytes && content.mediaSizeBytes > MAX_INLINE_MEDIA_BYTES)
+    ) {
+      return null;
+    }
+    try {
+      const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+      if (buf && buf.length <= MAX_INLINE_MEDIA_BYTES) {
+        return `data:${content.mediaMimeType};base64,${buf.toString('base64')}`;
+      }
+    } catch {
+      // Non-fatal: keep metadata even if media download fails
+    }
+    return null;
+  }
+
   private async resolveChatMeta(
     sock: WASocket,
     jid: string,
@@ -481,6 +503,7 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
             if (!chatJid || chatJid === 'status@broadcast') continue;
             const content = extractMessageContent(msg);
             if (content.skip) continue;
+            const mediaUrl = await this.resolveInlineMediaUrl(msg, content);
             const tsSeconds = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
             await this.callbacks
               .onMessage({
@@ -495,7 +518,7 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
                 mediaMimeType: content.mediaMimeType,
                 mediaFileName: content.mediaFileName,
                 mediaSizeBytes: content.mediaSizeBytes,
-                mediaUrl: null,
+                mediaUrl,
                 timestamp: new Date(tsSeconds * 1000).toISOString(),
                 status: mapWaStatus(msg.status, Boolean(msg.key.fromMe)),
               })
@@ -548,21 +571,7 @@ export class BaileysProviderAdapter implements WhatsAppProviderAdapter {
           const content = extractMessageContent(msg);
           if (content.skip) continue;
 
-          let mediaUrl: string | null = null;
-          if (
-            content.hasDownloadableMedia &&
-            content.mediaMimeType &&
-            (!content.mediaSizeBytes || content.mediaSizeBytes <= MAX_INLINE_MEDIA_BYTES)
-          ) {
-            try {
-              const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
-              if (buf && buf.length <= MAX_INLINE_MEDIA_BYTES) {
-                mediaUrl = `data:${content.mediaMimeType};base64,${buf.toString('base64')}`;
-              }
-            } catch {
-              // Non-fatal: keep metadata even if media download fails
-            }
-          }
+          const mediaUrl = await this.resolveInlineMediaUrl(msg, content);
 
           const tsSeconds = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
           const payload: ProviderMessagePayload = {

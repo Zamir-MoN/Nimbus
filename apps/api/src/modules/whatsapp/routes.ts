@@ -663,6 +663,7 @@ router.post('/internal/events/message', requireWorkerSecret, async (req, res, ne
       },
       update: {
         status: m.status ?? 'sent',
+        ...(m.mediaUrl ? { mediaUrl: m.mediaUrl } : {}),
       },
       create: {
         accountId: m.accountId,
