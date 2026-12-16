@@ -61,6 +61,7 @@ export default function SocialPage() {
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [password, setPassword] = useState('');
+  const [cookieNote, setCookieNote] = useState('');
   const [pageOrIgId, setPageOrIgId] = useState('');
   const [accessToken, setAccessToken] = useState('');
 
@@ -113,7 +114,14 @@ export default function SocialPage() {
         method: 'POST',
         body: JSON.stringify(
           mode === 'vault'
-            ? { platform, mode: 'vault', name: name.trim(), handle: handle.trim(), password }
+            ? {
+                platform,
+                mode: 'vault',
+                name: name.trim(),
+                handle: handle.trim(),
+                password,
+                cookieNote: cookieNote.trim(),
+              }
             : {
                 platform,
                 mode: 'graph',
@@ -127,6 +135,7 @@ export default function SocialPage() {
       setName('');
       setHandle('');
       setPassword('');
+      setCookieNote('');
       setPageOrIgId('');
       setAccessToken('');
       setSelectedId(res.account.id);
@@ -143,18 +152,28 @@ export default function SocialPage() {
     queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
   }
 
-  async function copyAccountField(id: string, field: 'handle' | 'secret') {
+  async function copyAccountField(id: string, field: 'handle' | 'secret' | 'cookieNote') {
     if (field === 'handle' && activeAccount?.handle) {
       await navigator.clipboard.writeText(activeAccount.handle);
       setCopiedKey(`${id}-handle`);
       setTimeout(() => setCopiedKey(null), 1500);
       return;
     }
-    const res = await apiFetch<{ handle: string | null; secret: string }>(
+    const res = await apiFetch<{ handle: string | null; secret: string; cookieNote?: string }>(
       `/api/social/accounts/${id}/reveal`,
       { method: 'POST' },
     );
-    await navigator.clipboard.writeText(field === 'handle' ? res.handle || '' : res.secret);
+    const value =
+      field === 'handle'
+        ? res.handle || ''
+        : field === 'cookieNote'
+          ? res.cookieNote || ''
+          : res.secret;
+    if (!value) {
+      setErrorMsg(`No ${field === 'cookieNote' ? 'cookie/note' : field} saved for this account`);
+      return;
+    }
+    await navigator.clipboard.writeText(value);
     setCopiedKey(`${id}-${field}`);
     setTimeout(() => setCopiedKey(null), 1500);
   }
@@ -314,7 +333,7 @@ export default function SocialPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'handle')}
@@ -325,7 +344,7 @@ export default function SocialPage() {
               ) : (
                 <Copy className="w-4 h-4" />
               )}
-              <span>Copy Username / ID</span>
+              <span>Copy Username</span>
             </button>
 
             <button
@@ -339,6 +358,19 @@ export default function SocialPage() {
                 <KeyRound className="w-4 h-4" />
               )}
               <span>Copy Password</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'cookieNote')}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-cookieNote` ? (
+                <Check className="w-4 h-4 text-status-success" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>Copy Cookie</span>
             </button>
           </div>
 
@@ -520,12 +552,23 @@ export default function SocialPage() {
                   <label className="block text-xs text-text-secondary mb-1">Password (encrypted in DB)</label>
                   <input
                     type="password"
-                    required
                     autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Account password"
+                    placeholder="Account password (optional if adding cookie)"
                     className="nimbus-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">
+                    Manual Cookie / JSON (optional, encrypted)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={cookieNote}
+                    onChange={(e) => setCookieNote(e.target.value)}
+                    placeholder="Paste cookie JSON or session note..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
               </>

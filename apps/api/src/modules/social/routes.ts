@@ -40,22 +40,27 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
         name: z.string().trim().min(1).max(64),
         handle: z.string().trim().max(128).optional(),
         password: z.string().max(256).optional(),
+        cookieNote: z.string().max(16_384).optional(),
         pageOrIgId: z.string().trim().max(128).optional(),
         accessToken: z.string().trim().optional(),
       })
       .parse(req.body);
 
     if (parsed.mode === 'vault') {
-      if (!parsed.handle || !parsed.password) {
-        throw new AppError(400, 'Username/email and password are required');
+      if (!parsed.handle || (!parsed.password && !parsed.cookieNote)) {
+        throw new AppError(400, 'Username/email and either password or cookie/note are required');
       }
+      const payload = JSON.stringify({
+        password: parsed.password || '',
+        cookieNote: parsed.cookieNote || '',
+      });
       const account = await prisma.socialAccount.create({
         data: {
           platform: parsed.platform,
           name: parsed.name,
           handle: parsed.handle,
           pageOrIgId: 'vault',
-          encryptedToken: encryptText(parsed.password),
+          encryptedToken: encryptText(payload),
           status: 'vault',
         },
         select: {
@@ -133,9 +138,22 @@ router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, n
   try {
     const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
     if (!account) throw new AppError(404, 'Social account not found');
+    const raw = decryptText(account.encryptedToken);
+    let secret = raw;
+    let cookieNote = '';
+    try {
+      const parsed = JSON.parse(raw) as { password?: string; cookieNote?: string };
+      if (parsed && typeof parsed === 'object' && ('password' in parsed || 'cookieNote' in parsed)) {
+        secret = parsed.password || '';
+        cookieNote = parsed.cookieNote || '';
+      }
+    } catch {
+      // legacy plain-string secret
+    }
     res.json({
       handle: account.handle,
-      secret: decryptText(account.encryptedToken),
+      secret,
+      cookieNote,
     });
   } catch (err) {
     next(err);
