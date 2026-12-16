@@ -30,9 +30,9 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['var(--font-vcr)', 'var(--font-inter)', 'system-ui', 'sans-serif'],
-        display: ['var(--font-vcr)', 'var(--font-manrope)', 'sans-serif'],
-        mono: ['var(--font-vcr)', 'var(--font-jetbrains)', 'monospace'],
+        sans: ['var(--font-jetbrains)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        display: ['var(--font-jetbrains)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        mono: ['var(--font-jetbrains)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
     },
   },
