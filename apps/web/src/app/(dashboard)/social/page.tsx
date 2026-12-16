@@ -9,8 +9,11 @@ import {
   RefreshCw,
   ArrowLeft,
   X,
-  Info,
   Loader2,
+  ExternalLink,
+  Copy,
+  Check,
+  KeyRound,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
@@ -50,10 +53,14 @@ export default function SocialPage() {
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [mode, setMode] = useState<'vault' | 'graph'>('vault');
   const [platform, setPlatform] = useState<'instagram' | 'facebook'>('instagram');
   const [name, setName] = useState('');
+  const [handle, setHandle] = useState('');
+  const [password, setPassword] = useState('');
   const [pageOrIgId, setPageOrIgId] = useState('');
   const [accessToken, setAccessToken] = useState('');
 
@@ -72,13 +79,15 @@ export default function SocialPage() {
     [accounts, selectedId],
   );
 
+  const isGraphAccount = Boolean(activeAccount && activeAccount.status !== 'vault');
+
   const convsQuery = useQuery({
     queryKey: ['social', 'convs', selectedId],
     queryFn: () =>
       apiFetch<{ conversations: SocialConversation[] }>(
         `/api/social/accounts/${selectedId}/conversations`,
       ),
-    enabled: Boolean(selectedId),
+    enabled: isGraphAccount,
   });
 
   const conversations = convsQuery.data?.conversations ?? [];
@@ -93,7 +102,7 @@ export default function SocialPage() {
       apiFetch<{ messages: SocialMessage[] }>(
         `/api/social/accounts/${selectedId}/conversations/${encodeURIComponent(selectedConvId!)}/messages`,
       ),
-    enabled: Boolean(selectedId && selectedConvId),
+    enabled: Boolean(isGraphAccount && selectedConvId),
   });
 
   async function handleAdd(e: React.FormEvent) {
@@ -102,21 +111,28 @@ export default function SocialPage() {
     try {
       const res = await apiFetch<{ account: SocialAccount }>('/api/social/accounts', {
         method: 'POST',
-        body: JSON.stringify({
-          platform,
-          name: name.trim(),
-          pageOrIgId: pageOrIgId.trim(),
-          accessToken: accessToken.trim(),
-        }),
+        body: JSON.stringify(
+          mode === 'vault'
+            ? { platform, mode: 'vault', name: name.trim(), handle: handle.trim(), password }
+            : {
+                platform,
+                mode: 'graph',
+                name: name.trim(),
+                pageOrIgId: pageOrIgId.trim(),
+                accessToken: accessToken.trim(),
+              },
+        ),
       });
       setAddOpen(false);
       setName('');
+      setHandle('');
+      setPassword('');
       setPageOrIgId('');
       setAccessToken('');
       setSelectedId(res.account.id);
       queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Failed to connect Meta account');
+      setErrorMsg(err instanceof ApiError ? err.message : 'Failed to save account');
     }
   }
 
@@ -125,6 +141,22 @@ export default function SocialPage() {
     await apiFetch(`/api/social/accounts/${id}`, { method: 'DELETE' });
     setSelectedConvId(null);
     queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
+  }
+
+  async function copyAccountField(id: string, field: 'handle' | 'secret') {
+    if (field === 'handle' && activeAccount?.handle) {
+      await navigator.clipboard.writeText(activeAccount.handle);
+      setCopiedKey(`${id}-handle`);
+      setTimeout(() => setCopiedKey(null), 1500);
+      return;
+    }
+    const res = await apiFetch<{ handle: string | null; secret: string }>(
+      `/api/social/accounts/${id}/reveal`,
+      { method: 'POST' },
+    );
+    await navigator.clipboard.writeText(field === 'handle' ? res.handle || '' : res.secret);
+    setCopiedKey(`${id}-${field}`);
+    setTimeout(() => setCopiedKey(null), 1500);
   }
 
   async function handleSend(e: React.FormEvent) {
@@ -146,15 +178,14 @@ export default function SocialPage() {
     }
   }
 
+  function getDirectUrl(p: 'instagram' | 'facebook') {
+    return p === 'instagram'
+      ? 'https://www.instagram.com/direct/inbox/'
+      : 'https://www.facebook.com/messages/';
+  }
+
   return (
     <div ref={pageRef} className="space-y-4">
-      <div className="rounded-lg border border-accent-primary/25 bg-accent-primary/10 px-4 py-2.5 text-xs text-text-secondary flex items-center gap-2">
-        <Info className="w-4 h-4 text-accent-primary shrink-0" />
-        <span>
-          Meta (Instagram &amp; Facebook) uses the official <strong>Meta Graph API</strong> — requires an Instagram Professional or Facebook Page ID and a Page Access Token with messaging permissions.
-        </span>
-      </div>
-
       <div className="nimbus-card p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
           {accounts.map((acc) => (
@@ -190,24 +221,45 @@ export default function SocialPage() {
           </button>
         </div>
 
-        {activeAccount && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => queryClient.invalidateQueries({ queryKey: ['social', 'convs', selectedId] })}
-              className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[36px]"
-              title="Refresh conversations"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => handleDelete(activeAccount.id)}
-              className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[36px]"
-              title="Remove account"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://www.instagram.com/direct/inbox/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E1306C]/15 border border-[#E1306C]/30 text-[#E1306C] text-xs font-medium min-h-[36px]"
+          >
+            <InstagramLogo className="w-3.5 h-3.5" /> Open Instagram <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
+            href="https://www.facebook.com/messages/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1877F2]/15 border border-[#1877F2]/30 text-[#1877F2] text-xs font-medium min-h-[36px]"
+          >
+            <FacebookLogo className="w-3.5 h-3.5" /> Open Facebook <ExternalLink className="w-3 h-3" />
+          </a>
+
+          {activeAccount && (
+            <>
+              {isGraphAccount && (
+                <button
+                  onClick={() => queryClient.invalidateQueries({ queryKey: ['social', 'convs', selectedId] })}
+                  className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[36px]"
+                  title="Refresh conversations"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                onClick={() => handleDelete(activeAccount.id)}
+                className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[36px]"
+                title="Remove account"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {errorMsg && (
@@ -229,19 +281,81 @@ export default function SocialPage() {
               <FacebookLogo className="w-5 h-5" />
             </div>
           </div>
-          <div className="text-sm font-medium text-text-primary">No Instagram or Facebook accounts linked</div>
+          <div className="text-sm font-medium text-text-primary">No Instagram or Facebook accounts saved</div>
           <p className="text-xs text-text-secondary max-w-md mx-auto">
-            Connect your Instagram Professional or Facebook Page via the official Meta Graph API to read and reply to DMs.
+            Save your personal Instagram / Facebook credentials encrypted in your NIMBUS vault for 1-click copy &amp; redirect to the official site, or link a Business account via Meta Graph API.
           </p>
           <button
             onClick={() => setAddOpen(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium"
           >
-            <Plus className="w-4 h-4" /> Connect Account
+            <Plus className="w-4 h-4" /> Add Account
           </button>
         </div>
+      ) : activeAccount.status === 'vault' ? (
+        <div className="nimbus-card p-6 sm:p-8 max-w-lg space-y-5">
+          <div className="flex items-center gap-3">
+            <div
+              className={`w-11 h-11 rounded-xl border flex items-center justify-center ${
+                activeAccount.platform === 'instagram'
+                  ? 'bg-[#E1306C]/15 border-[#E1306C]/30 text-[#E1306C]'
+                  : 'bg-[#1877F2]/15 border-[#1877F2]/30 text-[#1877F2]'
+              }`}
+            >
+              {activeAccount.platform === 'instagram' ? (
+                <InstagramLogo className="w-6 h-6" />
+              ) : (
+                <FacebookLogo className="w-6 h-6" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-text-primary">{activeAccount.name}</h2>
+              <p className="text-xs font-mono text-text-secondary">{activeAccount.handle}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'handle')}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-handle` ? (
+                <Check className="w-4 h-4 text-status-success" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>Copy Username / ID</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'secret')}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-secret` ? (
+                <Check className="w-4 h-4 text-status-success" />
+              ) : (
+                <KeyRound className="w-4 h-4" />
+              )}
+              <span>Copy Password</span>
+            </button>
+          </div>
+
+          <a
+            href={getDirectUrl(activeAccount.platform)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium hover:opacity-90 min-h-[44px]"
+          >
+            <span>
+              Open Real {activeAccount.platform === 'instagram' ? 'Instagram' : 'Facebook'}
+            </span>
+            <ExternalLink className="w-4 h-4" />
+          </a>
+        </div>
       ) : (
-        <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-18rem)] min-h-[460px]">
+        <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-16rem)] min-h-[460px]">
           <div
             className={`md:col-span-4 lg:col-span-3 border-r border-border-subtle overflow-y-auto divide-y divide-border-subtle ${
               selectedConvId ? 'hidden md:block' : 'block'
@@ -337,9 +451,32 @@ export default function SocialPage() {
           <div className="fixed inset-0 bg-black/60" onClick={() => setAddOpen(false)} />
           <form
             onSubmit={handleAdd}
+            autoComplete="off"
             className="relative w-full max-w-md nimbus-card bg-bg-elevated p-5 space-y-3.5 z-10"
           >
-            <h3 className="text-sm font-semibold text-text-primary">Connect Instagram / Facebook</h3>
+            <h3 className="text-sm font-semibold text-text-primary">Add Instagram / Facebook</h3>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-bg-secondary border border-border-subtle text-xs">
+              <button
+                type="button"
+                onClick={() => setMode('vault')}
+                className={`py-1.5 rounded-md font-medium ${
+                  mode === 'vault' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
+                }`}
+              >
+                Vault &amp; Redirect
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('graph')}
+                className={`py-1.5 rounded-md font-medium ${
+                  mode === 'graph' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
+                }`}
+              >
+                Meta Graph API
+              </button>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-text-secondary mb-1">Platform</label>
@@ -349,53 +486,82 @@ export default function SocialPage() {
                   className="nimbus-input w-full px-3 py-2 text-xs"
                 >
                   <option value="instagram">Instagram</option>
-                  <option value="facebook">Facebook Page</option>
+                  <option value="facebook">Facebook</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-text-secondary mb-1">Account Name</label>
+                <label className="block text-xs text-text-secondary mb-1">Account Label</label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="My Brand IG"
+                  placeholder="Personal IG"
                   className="nimbus-input w-full px-3 py-2 text-xs"
                 />
               </div>
             </div>
-            <div>
-              <label className="block text-xs text-text-secondary mb-1">Page ID / IG Business ID</label>
-              <input
-                type="text"
-                required
-                autoComplete="off"
-                name="meta_page_or_ig_id"
-                value={pageOrIgId}
-                onChange={(e) => setPageOrIgId(e.target.value)}
-                placeholder="17841400..."
-                className="nimbus-input w-full px-3 py-2 text-xs font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-text-secondary mb-1">Meta Graph Access Token</label>
-              <input
-                type="password"
-                required
-                autoComplete="new-password"
-                name="meta_graph_token"
-                value={accessToken}
-                onChange={(e) => setAccessToken(e.target.value)}
-                placeholder="EAAG..."
-                className="nimbus-input w-full px-3 py-2 text-xs font-mono"
-              />
-            </div>
+
+            {mode === 'vault' ? (
+              <>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Username / Email</label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="off"
+                    value={handle}
+                    onChange={(e) => setHandle(e.target.value)}
+                    placeholder="@yourhandle or email"
+                    className="nimbus-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Password (encrypted in DB)</label>
+                  <input
+                    type="password"
+                    required
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Account password"
+                    className="nimbus-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Page ID / IG Business ID</label>
+                  <input
+                    type="text"
+                    required
+                    value={pageOrIgId}
+                    onChange={(e) => setPageOrIgId(e.target.value)}
+                    placeholder="17841400..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Meta Graph Access Token</label>
+                  <input
+                    type="password"
+                    required
+                    value={accessToken}
+                    onChange={(e) => setAccessToken(e.target.value)}
+                    placeholder="EAAG..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+              </>
+            )}
+
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setAddOpen(false)} className="px-3 py-2 text-xs text-text-secondary">
                 Cancel
               </button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium">
-                Connect
+                Save
               </button>
             </div>
           </form>

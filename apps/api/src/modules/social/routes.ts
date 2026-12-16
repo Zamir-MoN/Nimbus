@@ -36,11 +36,46 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
     const parsed = z
       .object({
         platform: z.enum(['instagram', 'facebook']),
+        mode: z.enum(['vault', 'graph']).default('vault'),
         name: z.string().trim().min(1).max(64),
-        pageOrIgId: z.string().trim().min(1).max(128),
-        accessToken: z.string().trim().min(10),
+        handle: z.string().trim().max(128).optional(),
+        password: z.string().max(256).optional(),
+        pageOrIgId: z.string().trim().max(128).optional(),
+        accessToken: z.string().trim().optional(),
       })
       .parse(req.body);
+
+    if (parsed.mode === 'vault') {
+      if (!parsed.handle || !parsed.password) {
+        throw new AppError(400, 'Username/email and password are required');
+      }
+      const account = await prisma.socialAccount.create({
+        data: {
+          platform: parsed.platform,
+          name: parsed.name,
+          handle: parsed.handle,
+          pageOrIgId: 'vault',
+          encryptedToken: encryptText(parsed.password),
+          status: 'vault',
+        },
+        select: {
+          id: true,
+          platform: true,
+          name: true,
+          handle: true,
+          pageOrIgId: true,
+          status: true,
+          lastError: true,
+          createdAt: true,
+        },
+      });
+      res.status(201).json({ account });
+      return;
+    }
+
+    if (!parsed.pageOrIgId || !parsed.accessToken) {
+      throw new AppError(400, 'Page/IG ID and Access Token are required');
+    }
 
     const verifyRes = await fetch(
       `${GRAPH_BASE}/${encodeURIComponent(parsed.pageOrIgId)}?fields=id,name,username&access_token=${encodeURIComponent(
@@ -89,6 +124,19 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
     });
 
     res.status(201).json({ account });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Social account not found');
+    res.json({
+      handle: account.handle,
+      secret: decryptText(account.encryptedToken),
+    });
   } catch (err) {
     next(err);
   }
