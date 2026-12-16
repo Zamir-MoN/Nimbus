@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { decryptText, encryptText } from '../../lib/crypto.js';
+import { generateCurrentTotp } from '../../lib/totp.js';
 import { recordActivity } from '../../lib/activity.js';
 import { requireAuth, requireCsrf } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/error.js';
@@ -41,18 +42,29 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
         handle: z.string().trim().max(128).optional(),
         password: z.string().max(256).optional(),
         cookieNote: z.string().max(16_384).optional(),
+        totpSecret: z.string().max(256).optional(),
+        backupCodes: z.string().max(4096).optional(),
         pageOrIgId: z.string().trim().max(128).optional(),
         accessToken: z.string().trim().optional(),
       })
       .parse(req.body);
 
     if (parsed.mode === 'vault') {
-      if (!parsed.handle || (!parsed.password && !parsed.cookieNote)) {
-        throw new AppError(400, 'Username/email and either password or cookie/note are required');
+      if (!parsed.handle || (!parsed.password && !parsed.cookieNote && !parsed.totpSecret)) {
+        throw new AppError(400, 'Username/email and at least one credential or 2FA secret are required');
+      }
+      if (parsed.totpSecret) {
+        try {
+          generateCurrentTotp(parsed.totpSecret);
+        } catch {
+          throw new AppError(400, 'Invalid Base32 2FA secret key');
+        }
       }
       const payload = JSON.stringify({
         password: parsed.password || '',
         cookieNote: parsed.cookieNote || '',
+        totpSecret: parsed.totpSecret || '',
+        backupCodes: parsed.backupCodes || '',
       });
       const account = await prisma.socialAccount.create({
         data: {
@@ -141,11 +153,24 @@ router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, n
     const raw = decryptText(account.encryptedToken);
     let secret = raw;
     let cookieNote = '';
+    let hasTotp = false;
+    let backupCodes = '';
     try {
-      const parsed = JSON.parse(raw) as { password?: string; cookieNote?: string };
-      if (parsed && typeof parsed === 'object' && ('password' in parsed || 'cookieNote' in parsed)) {
+      const parsed = JSON.parse(raw) as {
+        password?: string;
+        cookieNote?: string;
+        totpSecret?: string;
+        backupCodes?: string;
+      };
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        ('password' in parsed || 'cookieNote' in parsed || 'totpSecret' in parsed)
+      ) {
         secret = parsed.password || '';
         cookieNote = parsed.cookieNote || '';
+        hasTotp = Boolean(parsed.totpSecret);
+        backupCodes = parsed.backupCodes || '';
       }
     } catch {
       // legacy plain-string secret
@@ -154,7 +179,30 @@ router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, n
       handle: account.handle,
       secret,
       cookieNote,
+      hasTotp,
+      backupCodes,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/accounts/:id/totp', requireAuth, requireCsrf, async (req, res, next) => {
+  try {
+    const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
+    if (!account) throw new AppError(404, 'Social account not found');
+    const raw = decryptText(account.encryptedToken);
+    let totpSecret = '';
+    try {
+      const parsed = JSON.parse(raw) as { totpSecret?: string };
+      totpSecret = parsed.totpSecret || '';
+    } catch {
+      totpSecret = '';
+    }
+    if (!totpSecret) {
+      throw new AppError(404, 'No 2FA secret configured for this account');
+    }
+    res.json(generateCurrentTotp(totpSecret));
   } catch (err) {
     next(err);
   }

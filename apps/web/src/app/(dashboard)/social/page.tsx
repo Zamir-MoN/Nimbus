@@ -14,6 +14,7 @@ import {
   Copy,
   Check,
   KeyRound,
+  ShieldCheck,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
@@ -62,8 +63,14 @@ export default function SocialPage() {
   const [handle, setHandle] = useState('');
   const [password, setPassword] = useState('');
   const [cookieNote, setCookieNote] = useState('');
+  const [totpSecret, setTotpSecret] = useState('');
+  const [backupCodes, setBackupCodes] = useState('');
   const [pageOrIgId, setPageOrIgId] = useState('');
   const [accessToken, setAccessToken] = useState('');
+
+  // Live 2FA TOTP state for selected vault account
+  const [liveTotp, setLiveTotp] = useState<{ code: string; secondsRemaining: number } | null>(null);
+  const [totpUnavailable, setTotpUnavailable] = useState(false);
 
   const accountsQuery = useQuery({
     queryKey: ['social', 'accounts'],
@@ -81,6 +88,48 @@ export default function SocialPage() {
   );
 
   const isGraphAccount = Boolean(activeAccount && activeAccount.status !== 'vault');
+
+  useEffect(() => {
+    setLiveTotp(null);
+    setTotpUnavailable(false);
+    if (!activeAccount || activeAccount.status !== 'vault') return;
+
+    let cancelled = false;
+    const fetchTotp = async () => {
+      try {
+        const res = await apiFetch<{ code: string; secondsRemaining: number }>(
+          `/api/social/accounts/${activeAccount.id}/totp`,
+          { method: 'POST' },
+        );
+        if (!cancelled) {
+          setLiveTotp(res);
+          setTotpUnavailable(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setLiveTotp(null);
+          setTotpUnavailable(true);
+        }
+      }
+    };
+
+    fetchTotp();
+    const timer = setInterval(() => {
+      setLiveTotp((prev) => {
+        if (!prev) return prev;
+        if (prev.secondsRemaining <= 1) {
+          fetchTotp();
+          return { ...prev, secondsRemaining: 30 };
+        }
+        return { ...prev, secondsRemaining: prev.secondsRemaining - 1 };
+      });
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeAccount]);
 
   const convsQuery = useQuery({
     queryKey: ['social', 'convs', selectedId],
@@ -121,6 +170,8 @@ export default function SocialPage() {
                 handle: handle.trim(),
                 password,
                 cookieNote: cookieNote.trim(),
+                totpSecret: totpSecret.trim(),
+                backupCodes: backupCodes.trim(),
               }
             : {
                 platform,
@@ -136,6 +187,8 @@ export default function SocialPage() {
       setHandle('');
       setPassword('');
       setCookieNote('');
+      setTotpSecret('');
+      setBackupCodes('');
       setPageOrIgId('');
       setAccessToken('');
       setSelectedId(res.account.id);
@@ -152,25 +205,32 @@ export default function SocialPage() {
     queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
   }
 
-  async function copyAccountField(id: string, field: 'handle' | 'secret' | 'cookieNote') {
+  async function copyAccountField(
+    id: string,
+    field: 'handle' | 'secret' | 'cookieNote' | 'backupCodes',
+  ) {
     if (field === 'handle' && activeAccount?.handle) {
       await navigator.clipboard.writeText(activeAccount.handle);
       setCopiedKey(`${id}-handle`);
       setTimeout(() => setCopiedKey(null), 1500);
       return;
     }
-    const res = await apiFetch<{ handle: string | null; secret: string; cookieNote?: string }>(
-      `/api/social/accounts/${id}/reveal`,
-      { method: 'POST' },
-    );
+    const res = await apiFetch<{
+      handle: string | null;
+      secret: string;
+      cookieNote?: string;
+      backupCodes?: string;
+    }>(`/api/social/accounts/${id}/reveal`, { method: 'POST' });
     const value =
       field === 'handle'
         ? res.handle || ''
         : field === 'cookieNote'
           ? res.cookieNote || ''
-          : res.secret;
+          : field === 'backupCodes'
+            ? res.backupCodes || ''
+            : res.secret;
     if (!value) {
-      setErrorMsg(`No ${field === 'cookieNote' ? 'cookie/note' : field} saved for this account`);
+      setErrorMsg(`No ${field === 'cookieNote' ? 'cookie' : field} saved for this account`);
       return;
     }
     await navigator.clipboard.writeText(value);
@@ -333,44 +393,95 @@ export default function SocialPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Live 2FA Authenticator */}
+          {!totpUnavailable && liveTotp && (
+            <div className="p-4 rounded-xl bg-bg-secondary border border-accent-primary/30 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-accent-primary/15 text-accent-primary flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] text-text-secondary">Live 2FA Code</div>
+                  <div className="text-2xl font-mono font-semibold tracking-[0.2em] text-text-primary">
+                    {liveTotp.code.slice(0, 3)} {liveTotp.code.slice(3)}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-mono text-accent-secondary w-8 text-right">
+                  {liveTotp.secondsRemaining}s
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(liveTotp.code);
+                    setCopiedKey(`${activeAccount.id}-totp`);
+                    setTimeout(() => setCopiedKey(null), 1500);
+                  }}
+                  className="px-3 py-2 rounded-lg bg-accent-primary/15 text-accent-primary text-xs font-medium flex items-center gap-1.5"
+                >
+                  {copiedKey === `${activeAccount.id}-totp` ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>Copy Code</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'handle')}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-handle` ? (
-                <Check className="w-4 h-4 text-status-success" />
+                <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <Copy className="w-4 h-4" />
+                <Copy className="w-3.5 h-3.5" />
               )}
-              <span>Copy Username</span>
+              <span>Username</span>
             </button>
 
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'secret')}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-secret` ? (
-                <Check className="w-4 h-4 text-status-success" />
+                <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="w-3.5 h-3.5" />
               )}
-              <span>Copy Password</span>
+              <span>Password</span>
             </button>
 
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'cookieNote')}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-cookieNote` ? (
-                <Check className="w-4 h-4 text-status-success" />
+                <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <Copy className="w-4 h-4" />
+                <Copy className="w-3.5 h-3.5" />
               )}
-              <span>Copy Cookie</span>
+              <span>Cookie</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'backupCodes')}
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-backupCodes` ? (
+                <Check className="w-3.5 h-3.5 text-status-success" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>Backup</span>
             </button>
           </div>
 
@@ -561,10 +672,34 @@ export default function SocialPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">
+                    2FA Secret Key (optional, generates live 6-digit codes)
+                  </label>
+                  <input
+                    type="text"
+                    value={totpSecret}
+                    onChange={(e) => setTotpSecret(e.target.value)}
+                    placeholder="e.g. ML3P E3UK FXXN I3P7 ..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">
+                    Backup Codes (optional, encrypted)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={backupCodes}
+                    onChange={(e) => setBackupCodes(e.target.value)}
+                    placeholder="Paste backup codes..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">
                     Manual Cookie / JSON (optional, encrypted)
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={cookieNote}
                     onChange={(e) => setCookieNote(e.target.value)}
                     placeholder="Paste cookie JSON or session note..."

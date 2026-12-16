@@ -23,7 +23,7 @@ export function generateTotpSecret(bytes = 20): string {
 }
 
 function base32Decode(input: string): Buffer {
-  const clean = input.toUpperCase().replace(/=+$/, '').replace(/\s+/g, '');
+  const clean = input.toUpperCase().replace(/=+$/, '').replace(/[\s-]+/g, '');
   let bits = 0;
   let value = 0;
   const bytes: number[] = [];
@@ -57,6 +57,19 @@ function hotp(secret: string, counter: number): string {
     (hmac[offset + 3] & 0xff);
 
   return String(code % 1_000_000).padStart(6, '0');
+}
+
+export function generateCurrentTotp(secret: string): {
+  code: string;
+  secondsRemaining: number;
+} {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const step = Math.floor(nowSec / 30);
+  const secondsRemaining = 30 - (nowSec % 30);
+  return {
+    code: hotp(secret, step),
+    secondsRemaining,
+  };
 }
 
 export function verifyTotp(secret: string, token: string, window = 1): boolean {
