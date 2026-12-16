@@ -13,7 +13,7 @@ const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
 
 router.get('/accounts', requireAuth, async (_req, res, next) => {
   try {
-    const accounts = await prisma.socialAccount.findMany({
+    const rows = await prisma.socialAccount.findMany({
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
@@ -21,10 +21,46 @@ router.get('/accounts', requireAuth, async (_req, res, next) => {
         name: true,
         handle: true,
         pageOrIgId: true,
+        encryptedToken: true,
         status: true,
         lastError: true,
         createdAt: true,
       },
+    });
+    const accounts = rows.map(({ encryptedToken, ...rest }) => {
+      let phoneNumber = '';
+      let hasPassword = false;
+      let hasCookie = false;
+      let hasBackup = false;
+      let hasTotp = false;
+      if (rest.status === 'vault') {
+        try {
+          const parsed = JSON.parse(decryptText(encryptedToken)) as {
+            phoneNumber?: string;
+            password?: string;
+            cookieNote?: string;
+            totpSecret?: string;
+            backupCodes?: string;
+          };
+          if (parsed && typeof parsed === 'object') {
+            phoneNumber = parsed.phoneNumber || '';
+            hasPassword = Boolean(parsed.password);
+            hasCookie = Boolean(parsed.cookieNote);
+            hasBackup = Boolean(parsed.backupCodes);
+            hasTotp = Boolean(parsed.totpSecret);
+          }
+        } catch {
+          hasPassword = Boolean(encryptedToken);
+        }
+      }
+      return {
+        ...rest,
+        phoneNumber,
+        hasPassword,
+        hasCookie,
+        hasBackup,
+        hasTotp,
+      };
     });
     res.json({ accounts });
   } catch (err) {
@@ -276,7 +312,11 @@ router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, n
   }
 });
 
-router.post('/accounts/:id/totp', requireAuth, requireCsrf, async (req, res, next) => {
+async function handleGetTotp(
+  req: { params: { id?: string } },
+  res: { json: (body: unknown) => void },
+  next: (err: unknown) => void,
+) {
   try {
     const account = await prisma.socialAccount.findUnique({ where: { id: String(req.params.id) } });
     if (!account) throw new AppError(404, 'Social account not found');
@@ -295,7 +335,10 @@ router.post('/accounts/:id/totp', requireAuth, requireCsrf, async (req, res, nex
   } catch (err) {
     next(err);
   }
-});
+}
+
+router.get('/accounts/:id/totp', requireAuth, handleGetTotp);
+router.post('/accounts/:id/totp', requireAuth, requireCsrf, handleGetTotp);
 
 router.delete('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) => {
   try {

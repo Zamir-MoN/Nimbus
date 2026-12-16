@@ -32,6 +32,11 @@ interface SocialAccount {
   handle: string | null;
   pageOrIgId: string;
   status: string;
+  phoneNumber?: string;
+  hasPassword?: boolean;
+  hasCookie?: boolean;
+  hasBackup?: boolean;
+  hasTotp?: boolean;
 }
 
 interface SocialConversation {
@@ -115,28 +120,24 @@ export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram'
   useEffect(() => {
     setLiveTotp(null);
     setTotpUnavailable(false);
-    setVaultPreview(null);
-    if (!activeAccount || activeAccount.status !== 'vault') return;
+    if (!activeAccount || activeAccount.status !== 'vault') {
+      setVaultPreview(null);
+      return;
+    }
+
+    setVaultPreview({
+      phoneNumber: activeAccount.phoneNumber || '',
+      hasPassword: Boolean(activeAccount.hasPassword),
+      hasCookie: Boolean(activeAccount.hasCookie),
+      hasBackup: Boolean(activeAccount.hasBackup),
+    });
+
+    if (activeAccount.hasTotp === false) {
+      setTotpUnavailable(true);
+      return;
+    }
 
     let cancelled = false;
-
-    apiFetch<{
-      phoneNumber?: string;
-      secret?: string;
-      cookieNote?: string;
-      backupCodes?: string;
-    }>(`/api/social/accounts/${activeAccount.id}/reveal`, { method: 'POST' })
-      .then((res) => {
-        if (!cancelled) {
-          setVaultPreview({
-            phoneNumber: res.phoneNumber || '',
-            hasPassword: Boolean(res.secret),
-            hasCookie: Boolean(res.cookieNote),
-            hasBackup: Boolean(res.backupCodes),
-          });
-        }
-      })
-      .catch(() => {});
 
     async function fetchTotp() {
       if (!activeAccount) return;
