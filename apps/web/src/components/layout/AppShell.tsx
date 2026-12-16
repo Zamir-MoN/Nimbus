@@ -31,6 +31,7 @@ import {
   TelegramLogo,
   WhatsAppLogo,
 } from '@/components/brand/NimbusLogo';
+import { SelectionCopyPopover } from '@/components/layout/SelectionCopyPopover';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
@@ -472,6 +473,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+      <SelectionCopyPopover />
     </div>
   );
 }
