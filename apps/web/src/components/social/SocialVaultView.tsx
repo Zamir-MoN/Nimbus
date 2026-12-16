@@ -531,38 +531,59 @@ export function SocialVaultView({ fixedPlatform }: { fixedPlatform?: 'instagram'
           </div>
 
           {/* Compact Live 2FA Bar */}
-          {!totpUnavailable && liveTotp && (
-            <div className="px-3 py-2 rounded-lg bg-bg-secondary border border-accent-primary/30 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="w-4 h-4 text-accent-primary shrink-0" />
-                <span className="text-[11px] text-text-secondary">2FA</span>
-                <span className="text-base font-mono font-semibold tracking-[0.15em] text-text-primary">
-                  {liveTotp.code.slice(0, 3)} {liveTotp.code.slice(3)}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-[11px] font-mono text-accent-secondary">
-                  {liveTotp.secondsRemaining}s
-                </span>
+          <div className="px-3 py-2 rounded-lg bg-bg-secondary border border-accent-primary/30 flex items-center justify-between gap-2">
+            {liveTotp ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="w-4 h-4 text-accent-primary shrink-0" />
+                  <span className="text-[11px] text-text-secondary">2FA</span>
+                  <span className="text-base font-mono font-semibold tracking-[0.15em] text-text-primary">
+                    {liveTotp.code.slice(0, 3)} {liveTotp.code.slice(3)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-mono text-accent-secondary">
+                    {liveTotp.secondsRemaining}s
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(liveTotp.code);
+                      setCopiedKey(`${activeAccount.id}-totp`);
+                      setTimeout(() => setCopiedKey(null), 1500);
+                    }}
+                    className="px-2 py-1 rounded-md bg-accent-primary/15 text-accent-primary text-[11px] font-medium flex items-center gap-1"
+                  >
+                    {copiedKey === `${activeAccount.id}-totp` ? (
+                      <Check className="w-3 h-3" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>Copy</span>
+                  </button>
+                </div>
+              </>
+            ) : totpUnavailable ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="w-4 h-4 text-text-muted shrink-0" />
+                  <span className="text-[11px] text-text-muted">2FA Auth Code: Not set</span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(liveTotp.code);
-                    setCopiedKey(`${activeAccount.id}-totp`);
-                    setTimeout(() => setCopiedKey(null), 1500);
-                  }}
-                  className="px-2 py-1 rounded-md bg-accent-primary/15 text-accent-primary text-[11px] font-medium flex items-center gap-1"
+                  onClick={() => openEditModal(activeAccount)}
+                  className="px-2 py-1 rounded-md bg-accent-primary/15 text-accent-primary text-[11px] font-medium shrink-0"
                 >
-                  {copiedKey === `${activeAccount.id}-totp` ? (
-                    <Check className="w-3 h-3" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  <span>Copy</span>
+                  + Add 2FA
                 </button>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-[11px] text-text-muted">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-primary" />
+                <span>Loading 2FA code...</span>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Compact Action Grid */}
           <div className="grid grid-cols-3 gap-1.5">
