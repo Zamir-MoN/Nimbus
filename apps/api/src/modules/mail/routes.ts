@@ -43,12 +43,15 @@ const MAIL_PRESETS: Record<
 };
 
 const createMailSchema = z.object({
-  mode: z.enum(['imap', 'vault']).default('imap'),
+  mode: z.enum(['imap', 'vault', 'oauth']).default('imap'),
   name: z.string().trim().min(1).max(64),
   provider: z.enum(['gmail', 'outlook', 'hotmail', 'yahoo', 'icloud', 'custom']),
   email: z.string().email(),
   password: z.string().optional().default(''),
   phoneNumber: z.string().trim().max(40).optional(),
+  recoveryEmail: z.string().trim().max(256).optional(),
+  clientId: z.string().trim().max(256).optional(),
+  refreshToken: z.string().trim().max(4096).optional(),
   totpSecret: z.string().max(256).optional(),
   backupCodes: z.string().max(4096).optional(),
   webUrl: z.string().max(512).optional(),
@@ -57,6 +60,82 @@ const createMailSchema = z.object({
   smtpHost: z.string().optional(),
   smtpPort: z.coerce.number().int().positive().optional(),
 });
+
+interface MailSecretPayload {
+  password?: string;
+  phoneNumber?: string;
+  recoveryEmail?: string;
+  clientId?: string;
+  refreshToken?: string;
+  totpSecret?: string;
+  backupCodes?: string;
+  webUrl?: string;
+}
+
+function parseMailSecrets(encrypted: string): MailSecretPayload {
+  const raw = decryptText(encrypted);
+  try {
+    const parsed = JSON.parse(raw) as MailSecretPayload;
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch {
+    // legacy plain string password
+  }
+  return { password: raw };
+}
+
+async function refreshMicrosoftGraphToken(clientId: string, refreshToken: string) {
+  const res = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+      scope: 'https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send offline_access',
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    access_token?: string;
+    refresh_token?: string;
+    error?: string;
+    error_description?: string;
+  };
+
+  if (!res.ok || !data.access_token) {
+    throw new AppError(
+      400,
+      data.error_description || data.error || `Microsoft OAuth2 refresh failed (HTTP ${res.status})`,
+    );
+  }
+
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || refreshToken,
+  };
+}
+
+function stripHtmlToReadable(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<\/(p|div|tr|li|h[1-6]|br)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 function createImapClient(acc: {
   email: string;
@@ -70,7 +149,7 @@ function createImapClient(acc: {
     secure: acc.imapPort === 993,
     auth: {
       user: acc.email,
-      pass: decryptText(acc.encryptedPassword),
+      pass: parseMailSecrets(acc.encryptedPassword).password || decryptText(acc.encryptedPassword),
     },
     logger: false,
   });
@@ -98,26 +177,20 @@ router.get('/accounts', requireAuth, async (_req, res, next) => {
     });
     const accounts = rows.map(({ encryptedPassword, ...rest }) => {
       let phoneNumber = '';
+      let recoveryEmail = '';
       let hasPassword = false;
       let hasBackup = false;
       let hasTotp = false;
       let webUrl = '';
-      if (rest.status === 'vault') {
+      if (rest.status === 'vault' || rest.status === 'oauth') {
         try {
-          const parsed = JSON.parse(decryptText(encryptedPassword)) as {
-            phoneNumber?: string;
-            password?: string;
-            backupCodes?: string;
-            totpSecret?: string;
-            webUrl?: string;
-          };
-          if (parsed && typeof parsed === 'object') {
-            phoneNumber = parsed.phoneNumber || '';
-            hasPassword = Boolean(parsed.password);
-            hasBackup = Boolean(parsed.backupCodes);
-            hasTotp = Boolean(parsed.totpSecret);
-            webUrl = parsed.webUrl || '';
-          }
+          const parsed = parseMailSecrets(encryptedPassword);
+          phoneNumber = parsed.phoneNumber || '';
+          recoveryEmail = parsed.recoveryEmail || '';
+          hasPassword = Boolean(parsed.password);
+          hasBackup = Boolean(parsed.backupCodes);
+          hasTotp = Boolean(parsed.totpSecret);
+          webUrl = parsed.webUrl || '';
         } catch {
           hasPassword = Boolean(encryptedPassword);
         }
@@ -125,6 +198,7 @@ router.get('/accounts', requireAuth, async (_req, res, next) => {
       return {
         ...rest,
         phoneNumber,
+        recoveryEmail,
         hasPassword,
         hasBackup,
         hasTotp,
@@ -141,21 +215,79 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
   try {
     const parsed = createMailSchema.parse(req.body);
 
-    if (parsed.mode === 'vault') {
-      if (parsed.totpSecret) {
-        try {
-          generateCurrentTotp(parsed.totpSecret);
-        } catch {
-          throw new AppError(400, 'Invalid Base32 2FA secret key');
-        }
+    if (parsed.totpSecret) {
+      try {
+        generateCurrentTotp(parsed.totpSecret);
+      } catch {
+        throw new AppError(400, 'Invalid Base32 2FA secret key');
       }
-      const vaultPayload = JSON.stringify({
+    }
+
+    if (parsed.mode === 'oauth') {
+      if (!parsed.clientId || !parsed.refreshToken) {
+        throw new AppError(400, 'Client ID and Refresh Token are required for Outlook OAuth2');
+      }
+      const tokenResult = await refreshMicrosoftGraphToken(parsed.clientId, parsed.refreshToken);
+      const oauthPayload: MailSecretPayload = {
         password: parsed.password || '',
         phoneNumber: parsed.phoneNumber || '',
+        recoveryEmail: parsed.recoveryEmail || '',
+        clientId: parsed.clientId,
+        refreshToken: tokenResult.refreshToken,
+        totpSecret: parsed.totpSecret || '',
+        backupCodes: parsed.backupCodes || '',
+        webUrl: parsed.webUrl || 'https://outlook.live.com/mail/',
+      };
+
+      const account = await prisma.mailAccount.create({
+        data: {
+          name: parsed.name,
+          provider: parsed.provider,
+          email: parsed.email,
+          imapHost: 'graph.microsoft.com',
+          imapPort: 443,
+          smtpHost: 'graph.microsoft.com',
+          smtpPort: 443,
+          encryptedPassword: encryptText(JSON.stringify(oauthPayload)),
+          status: 'oauth',
+          lastCheckedAt: new Date(),
+        },
+        select: {
+          id: true,
+          name: true,
+          provider: true,
+          email: true,
+          imapHost: true,
+          imapPort: true,
+          smtpHost: true,
+          smtpPort: true,
+          status: true,
+          lastCheckedAt: true,
+          lastError: true,
+          createdAt: true,
+        },
+      });
+
+      await recordActivity({
+        category: 'system',
+        severity: 'success',
+        action: 'mail_account_added',
+        message: `Connected Outlook OAuth2 mailbox ${account.email}`,
+      });
+
+      res.status(201).json({ account });
+      return;
+    }
+
+    if (parsed.mode === 'vault') {
+      const vaultPayload: MailSecretPayload = {
+        password: parsed.password || '',
+        phoneNumber: parsed.phoneNumber || '',
+        recoveryEmail: parsed.recoveryEmail || '',
         totpSecret: parsed.totpSecret || '',
         backupCodes: parsed.backupCodes || '',
         webUrl: parsed.webUrl || '',
-      });
+      };
       const account = await prisma.mailAccount.create({
         data: {
           name: parsed.name,
@@ -165,7 +297,7 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
           imapPort: 993,
           smtpHost: 'vault',
           smtpPort: 587,
-          encryptedPassword: encryptText(vaultPayload),
+          encryptedPassword: encryptText(JSON.stringify(vaultPayload)),
           status: 'vault',
           lastCheckedAt: new Date(),
         },
@@ -218,7 +350,7 @@ router.post('/accounts', requireAuth, requireCsrf, async (req, res, next) => {
       if (msg.toLowerCase().includes('login is disabled')) {
         throw new AppError(
           400,
-          'Microsoft disabled IMAP passwords for Outlook/Hotmail. Switch to the "Vault & Open" tab to save this mailbox.',
+          'Microsoft disabled IMAP passwords for Outlook/Hotmail. Use "Outlook OAuth2" (with Client ID & Refresh Token) or "Vault & Open".',
         );
       }
       throw new AppError(400, `IMAP login failed: ${msg}`);
@@ -278,6 +410,9 @@ router.patch('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) =
         provider: z.enum(['gmail', 'outlook', 'hotmail', 'yahoo', 'icloud', 'custom']).optional(),
         email: z.string().email().optional(),
         phoneNumber: z.string().trim().max(40).optional(),
+        recoveryEmail: z.string().trim().max(256).optional(),
+        clientId: z.string().trim().max(256).optional(),
+        refreshToken: z.string().trim().max(4096).optional(),
         password: z.string().max(256).optional(),
         totpSecret: z.string().max(256).optional(),
         backupCodes: z.string().max(4096).optional(),
@@ -293,32 +428,17 @@ router.patch('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) =
       }
     }
 
-    let prev = {
-      password: '',
-      phoneNumber: '',
-      totpSecret: '',
-      backupCodes: '',
-      webUrl: '',
+    const prev = parseMailSecrets(existing.encryptedPassword);
+    const updatedPayload: MailSecretPayload = {
+      password: parsed.password !== undefined ? parsed.password : prev.password || '',
+      phoneNumber: parsed.phoneNumber !== undefined ? parsed.phoneNumber : prev.phoneNumber || '',
+      recoveryEmail: parsed.recoveryEmail !== undefined ? parsed.recoveryEmail : prev.recoveryEmail || '',
+      clientId: parsed.clientId !== undefined ? parsed.clientId : prev.clientId || '',
+      refreshToken: parsed.refreshToken !== undefined ? parsed.refreshToken : prev.refreshToken || '',
+      totpSecret: parsed.totpSecret !== undefined ? parsed.totpSecret : prev.totpSecret || '',
+      backupCodes: parsed.backupCodes !== undefined ? parsed.backupCodes : prev.backupCodes || '',
+      webUrl: parsed.webUrl !== undefined ? parsed.webUrl : prev.webUrl || '',
     };
-    try {
-      const raw = decryptText(existing.encryptedPassword);
-      const obj = JSON.parse(raw) as Partial<typeof prev>;
-      if (obj && typeof obj === 'object') {
-        prev = { ...prev, ...obj };
-      } else {
-        prev.password = raw;
-      }
-    } catch {
-      // ignore
-    }
-
-    const updatedPayload = JSON.stringify({
-      password: parsed.password !== undefined ? parsed.password : prev.password,
-      phoneNumber: parsed.phoneNumber !== undefined ? parsed.phoneNumber : prev.phoneNumber,
-      totpSecret: parsed.totpSecret !== undefined ? parsed.totpSecret : prev.totpSecret,
-      backupCodes: parsed.backupCodes !== undefined ? parsed.backupCodes : prev.backupCodes,
-      webUrl: parsed.webUrl !== undefined ? parsed.webUrl : prev.webUrl,
-    });
 
     const updated = await prisma.mailAccount.update({
       where: { id },
@@ -327,7 +447,9 @@ router.patch('/accounts/:id', requireAuth, requireCsrf, async (req, res, next) =
         provider: parsed.provider ?? existing.provider,
         email: parsed.email ?? existing.email,
         encryptedPassword:
-          existing.status === 'vault' ? encryptText(updatedPayload) : existing.encryptedPassword,
+          existing.status === 'vault' || existing.status === 'oauth'
+            ? encryptText(JSON.stringify(updatedPayload))
+            : existing.encryptedPassword,
       },
       select: {
         id: true,
@@ -347,37 +469,17 @@ router.post('/accounts/:id/reveal', requireAuth, requireCsrf, async (req, res, n
   try {
     const account = await prisma.mailAccount.findUnique({ where: { id: String(req.params.id) } });
     if (!account) throw new AppError(404, 'Mail account not found');
-    const raw = decryptText(account.encryptedPassword);
-    let phoneNumber = '';
-    let password = raw;
-    let totpSecret = '';
-    let backupCodes = '';
-    let webUrl = '';
-    try {
-      const parsed = JSON.parse(raw) as {
-        phoneNumber?: string;
-        password?: string;
-        totpSecret?: string;
-        backupCodes?: string;
-        webUrl?: string;
-      };
-      if (parsed && typeof parsed === 'object') {
-        phoneNumber = parsed.phoneNumber || '';
-        password = parsed.password || '';
-        totpSecret = parsed.totpSecret || '';
-        backupCodes = parsed.backupCodes || '';
-        webUrl = parsed.webUrl || '';
-      }
-    } catch {
-      // legacy plain string
-    }
+    const parsed = parseMailSecrets(account.encryptedPassword);
     res.json({
       email: account.email,
-      phoneNumber,
-      password,
-      totpSecret,
-      backupCodes,
-      webUrl,
+      phoneNumber: parsed.phoneNumber || '',
+      recoveryEmail: parsed.recoveryEmail || '',
+      clientId: parsed.clientId || '',
+      refreshToken: parsed.refreshToken || '',
+      password: parsed.password || '',
+      totpSecret: parsed.totpSecret || '',
+      backupCodes: parsed.backupCodes || '',
+      webUrl: parsed.webUrl || '',
     });
   } catch (err) {
     next(err);
@@ -388,18 +490,11 @@ router.get('/accounts/:id/totp', requireAuth, async (req, res, next) => {
   try {
     const account = await prisma.mailAccount.findUnique({ where: { id: String(req.params.id) } });
     if (!account) throw new AppError(404, 'Mail account not found');
-    const raw = decryptText(account.encryptedPassword);
-    let totpSecret = '';
-    try {
-      const parsed = JSON.parse(raw) as { totpSecret?: string };
-      totpSecret = parsed.totpSecret || '';
-    } catch {
-      totpSecret = '';
-    }
-    if (!totpSecret) {
+    const parsed = parseMailSecrets(account.encryptedPassword);
+    if (!parsed.totpSecret) {
       throw new AppError(404, 'No 2FA secret configured for this mailbox');
     }
-    res.json(generateCurrentTotp(totpSecret));
+    res.json(generateCurrentTotp(parsed.totpSecret));
   } catch (err) {
     next(err);
   }
@@ -422,9 +517,79 @@ router.get('/accounts/:id/messages', requireAuth, async (req, res, next) => {
     const folder = typeof req.query.folder === 'string' ? req.query.folder : 'INBOX';
     const limit = Math.min(Number(req.query.limit) || 25, 50);
 
+    if (account.status === 'oauth') {
+      const secrets = parseMailSecrets(account.encryptedPassword);
+      if (!secrets.clientId || !secrets.refreshToken) {
+        throw new AppError(400, 'Missing OAuth2 Client ID or Refresh Token');
+      }
+      const { accessToken, refreshToken: rotatedToken } = await refreshMicrosoftGraphToken(
+        secrets.clientId,
+        secrets.refreshToken,
+      );
+
+      if (rotatedToken && rotatedToken !== secrets.refreshToken) {
+        await prisma.mailAccount
+          .update({
+            where: { id: account.id },
+            data: {
+              encryptedPassword: encryptText(JSON.stringify({ ...secrets, refreshToken: rotatedToken })),
+            },
+          })
+          .catch(() => {});
+      }
+
+      const graphFolder =
+        folder === 'Sent' ? 'sentitems' : folder === 'Junk' ? 'junkemail' : 'inbox';
+
+      const graphRes = await fetch(
+        `https://graph.microsoft.com/v1.0/me/mailFolders/${graphFolder}/messages?$top=${limit}&$orderby=receivedDateTime desc&$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview`,
+        {
+          headers: { authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!graphRes.ok) {
+        const errText = await graphRes.text();
+        throw new AppError(502, `Outlook Graph error (${graphRes.status}): ${errText.slice(0, 200)}`);
+      }
+      const graphData = (await graphRes.json()) as {
+        value?: Array<{
+          id: string;
+          subject?: string;
+          from?: { emailAddress?: { name?: string; address?: string } };
+          toRecipients?: Array<{ emailAddress?: { address?: string } }>;
+          receivedDateTime?: string;
+          isRead?: boolean;
+          bodyPreview?: string;
+        }>;
+      };
+
+      await prisma.mailAccount
+        .update({
+          where: { id: account.id },
+          data: { lastCheckedAt: new Date(), lastError: null },
+        })
+        .catch(() => {});
+
+      res.json({
+        messages: (graphData.value ?? []).map((m) => ({
+          uid: m.id,
+          subject: m.subject || '(No Subject)',
+          from: m.from?.emailAddress?.name
+            ? `${m.from.emailAddress.name} <${m.from.emailAddress.address || ''}>`
+            : m.from?.emailAddress?.address || 'Unknown',
+          to: m.toRecipients?.[0]?.emailAddress?.address || account.email,
+          date: m.receivedDateTime || null,
+          seen: Boolean(m.isRead),
+          preview: m.bodyPreview || '',
+        })),
+      });
+      return;
+    }
+
     const client = createImapClient(account);
     const messages: Array<{
-      uid: number;
+      uid: string;
       subject: string;
       from: string;
       to: string;
@@ -447,7 +612,7 @@ router.get('/accounts/:id/messages', requireAuth, async (req, res, next) => {
             const fromAddr = msg.envelope?.from?.[0];
             const toAddr = msg.envelope?.to?.[0];
             messages.push({
-              uid: msg.uid,
+              uid: String(msg.uid),
               subject: msg.envelope?.subject || '(No Subject)',
               from: fromAddr?.name
                 ? `${fromAddr.name} <${fromAddr.address}>`
@@ -487,7 +652,37 @@ router.get('/accounts/:id/messages/:uid', requireAuth, async (req, res, next) =>
     if (!account) throw new AppError(404, 'Mail account not found');
 
     const folder = typeof req.query.folder === 'string' ? req.query.folder : 'INBOX';
-    const uid = Number(req.params.uid);
+    const rawUid = decodeURIComponent(String(req.params.uid));
+
+    if (account.status === 'oauth') {
+      const secrets = parseMailSecrets(account.encryptedPassword);
+      if (!secrets.clientId || !secrets.refreshToken) {
+        throw new AppError(400, 'Missing OAuth2 Client ID or Refresh Token');
+      }
+      const { accessToken } = await refreshMicrosoftGraphToken(secrets.clientId, secrets.refreshToken);
+      const msgRes = await fetch(
+        `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(rawUid)}?$select=id,subject,body,bodyPreview`,
+        {
+          headers: { authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!msgRes.ok) {
+        throw new AppError(502, `Failed to read Outlook email (HTTP ${msgRes.status})`);
+      }
+      const msg = (await msgRes.json()) as {
+        body?: { contentType?: string; content?: string };
+        bodyPreview?: string;
+      };
+      const content = msg.body?.content || msg.bodyPreview || '';
+      const textBody =
+        msg.body?.contentType?.toLowerCase() === 'html' ? stripHtmlToReadable(content) : content;
+
+      res.json({ uid: rawUid, body: textBody.slice(0, 50_000) });
+      return;
+    }
+
+    const uid = Number(rawUid);
     if (!Number.isInteger(uid) || uid <= 0) throw new AppError(400, 'Invalid UID');
 
     const client = createImapClient(account);
@@ -513,11 +708,10 @@ router.get('/accounts/:id/messages/:uid', requireAuth, async (req, res, next) =>
       throw new AppError(502, `Failed to read email: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Extract readable body after MIME headers
     const splitIdx = rawText.search(/\r?\n\r?\n/);
     const body = splitIdx !== -1 ? rawText.slice(splitIdx + 2).trim() : rawText;
 
-    res.json({ uid, body: body.slice(0, 50_000) });
+    res.json({ uid: String(uid), body: body.slice(0, 50_000) });
   } catch (err) {
     next(err);
   }
@@ -536,13 +730,49 @@ router.post('/accounts/:id/send', requireAuth, requireCsrf, async (req, res, nex
       })
       .parse(req.body);
 
+    if (account.status === 'oauth') {
+      const secrets = parseMailSecrets(account.encryptedPassword);
+      if (!secrets.clientId || !secrets.refreshToken) {
+        throw new AppError(400, 'Missing OAuth2 Client ID or Refresh Token');
+      }
+      const { accessToken } = await refreshMicrosoftGraphToken(secrets.clientId, secrets.refreshToken);
+      const sendRes = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: {
+            subject,
+            body: { contentType: 'Text', content: text },
+            toRecipients: [{ emailAddress: { address: to } }],
+          },
+          saveToSentItems: true,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!sendRes.ok) {
+        const errText = await sendRes.text();
+        throw new AppError(502, `Outlook send failed (${sendRes.status}): ${errText.slice(0, 200)}`);
+      }
+      await recordActivity({
+        category: 'system',
+        severity: 'info',
+        action: 'mail_sent',
+        message: `Sent email from ${account.email} to ${to}`,
+      });
+      res.json({ ok: true });
+      return;
+    }
+
     const transporter = nodemailer.createTransport({
       host: account.smtpHost,
       port: account.smtpPort,
       secure: account.smtpPort === 465,
       auth: {
         user: account.email,
-        pass: decryptText(account.encryptedPassword),
+        pass: parseMailSecrets(account.encryptedPassword).password || decryptText(account.encryptedPassword),
       },
     });
 

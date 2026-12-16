@@ -35,6 +35,7 @@ interface MailAccount {
   status: string;
   lastError: string | null;
   phoneNumber?: string;
+  recoveryEmail?: string;
   hasPassword?: boolean;
   hasBackup?: boolean;
   hasTotp?: boolean;
@@ -42,12 +43,13 @@ interface MailAccount {
 }
 
 interface MailEnvelope {
-  uid: number;
+  uid: string;
   subject: string;
   from: string;
   to: string;
   date: string | null;
   seen: boolean;
+  preview?: string;
 }
 
 function getDefaultWebmailUrl(provider: string, customUrl?: string) {
@@ -73,19 +75,23 @@ export default function MailPage() {
   usePageEntrance(pageRef, []);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [folder, setFolder] = useState<'INBOX' | 'Sent'>('INBOX');
-  const [selectedUid, setSelectedUid] = useState<number | null>(null);
+  const [folder, setFolder] = useState<'INBOX' | 'Sent' | 'Junk'>('INBOX');
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Add / Edit Account Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [mode, setMode] = useState<'vault' | 'imap'>('vault');
+  const [mode, setMode] = useState<'oauth' | 'vault' | 'imap'>('oauth');
+  const [quickPaste, setQuickPaste] = useState('');
   const [name, setName] = useState('');
   const [provider, setProvider] = useState<'gmail' | 'outlook' | 'hotmail' | 'yahoo' | 'icloud' | 'custom'>('outlook');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [refreshToken, setRefreshToken] = useState('');
   const [password, setPassword] = useState('');
   const [totpSecret, setTotpSecret] = useState('');
   const [backupCodes, setBackupCodes] = useState('');
@@ -94,7 +100,7 @@ export default function MailPage() {
   const [smtpHost, setSmtpHost] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Live 2FA state for vault accounts
+  // Live 2FA state
   const [liveTotp, setLiveTotp] = useState<{ code: string; secondsRemaining: number } | null>(null);
   const [totpUnavailable, setTotpUnavailable] = useState(false);
 
@@ -126,7 +132,7 @@ export default function MailPage() {
     [accounts, selectedId],
   );
 
-  const isImapAccount = Boolean(activeAccount && activeAccount.status !== 'vault');
+  const hasLiveInbox = Boolean(activeAccount && activeAccount.status !== 'vault');
 
   useEffect(() => {
     setLiveTotp(null);
@@ -180,7 +186,7 @@ export default function MailPage() {
       apiFetch<{ messages: MailEnvelope[] }>(
         `/api/mail/accounts/${selectedId}/messages?folder=${encodeURIComponent(folder)}&limit=30`,
       ),
-    enabled: Boolean(isImapAccount),
+    enabled: Boolean(hasLiveInbox),
   });
 
   const messages = messagesQuery.data?.messages ?? [];
@@ -192,20 +198,77 @@ export default function MailPage() {
   const bodyQuery = useQuery({
     queryKey: ['mail', 'body', selectedId, folder, selectedUid],
     queryFn: () =>
-      apiFetch<{ uid: number; body: string }>(
-        `/api/mail/accounts/${selectedId}/messages/${selectedUid}?folder=${encodeURIComponent(folder)}`,
+      apiFetch<{ uid: string; body: string }>(
+        `/api/mail/accounts/${selectedId}/messages/${encodeURIComponent(selectedUid!)}?folder=${encodeURIComponent(folder)}`,
       ),
-    enabled: Boolean(isImapAccount && selectedUid),
+    enabled: Boolean(hasLiveInbox && selectedUid),
   });
+
+  function applyQuickPaste(raw: string) {
+    setQuickPaste(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+
+    // Parse key: value lines (user, password, verifyEmail/refreshToken, expiryText/clientId, otherInfo)
+    const lines = trimmed.split(/\r?\n/);
+    const map: Record<string, string> = {};
+    for (const line of lines) {
+      const idx = line.indexOf(':');
+      if (idx > 0) {
+        const k = line.slice(0, idx).trim().toLowerCase();
+        const v = line.slice(idx + 1).trim();
+        if (v) map[k] = v;
+      }
+    }
+
+    if (map.user || map.email) {
+      const parsedEmail = map.user || map.email;
+      setEmail(parsedEmail);
+      if (!name) setName(parsedEmail.split('@')[0]);
+      if (parsedEmail.includes('@hotmail.')) setProvider('hotmail');
+      else if (parsedEmail.includes('@outlook.')) setProvider('outlook');
+    }
+    if (map.password || map.pass) setPassword(map.password || map.pass);
+    if (map.verifyemail || map.refreshtoken || map.refresh_token || map.token) {
+      setRefreshToken(map.verifyemail || map.refreshtoken || map.refresh_token || map.token);
+    }
+    if (map.expirytext || map.clientid || map.client_id) {
+      setClientId(map.expirytext || map.clientid || map.client_id);
+    }
+    if (map.otherinfo || map.recovery || map.recoveryemail) {
+      setRecoveryEmail(map.otherinfo || map.recovery || map.recoveryemail);
+    }
+
+    // Also support delimiter format: email:pass:refreshToken:clientId or pipe-separated
+    if (!map.user && !map.email) {
+      const sep = trimmed.includes('|') ? '|' : trimmed.includes(':') ? ':' : null;
+      if (sep) {
+        const parts = trimmed.split(sep).map((p) => p.trim());
+        if (parts.length >= 4 && parts[0].includes('@')) {
+          setEmail(parts[0]);
+          if (!name) setName(parts[0].split('@')[0]);
+          setPassword(parts[1]);
+          const uuidPart = parts.find((p) => /^[0-9a-f-]{36}$/i.test(p));
+          const tokenPart = parts.find((p) => p.startsWith('M.') || p.length > 60);
+          if (tokenPart) setRefreshToken(tokenPart);
+          if (uuidPart) setClientId(uuidPart);
+        }
+      }
+    }
+  }
 
   function openAddModal() {
     setErrorMsg(null);
     setEditingId(null);
-    setMode('vault');
+    setMode('oauth');
+    setQuickPaste('');
     setProvider('outlook');
     setName('');
     setEmail('');
     setPhoneNumber('');
+    setRecoveryEmail('');
+    setClientId('');
+    setRefreshToken('');
     setPassword('');
     setTotpSecret('');
     setBackupCodes('');
@@ -218,25 +281,35 @@ export default function MailPage() {
   async function openEditModal(acc: MailAccount) {
     setErrorMsg(null);
     setEditingId(acc.id);
-    setMode('vault');
+    setMode(acc.status === 'oauth' ? 'oauth' : 'vault');
+    setQuickPaste('');
     setProvider(acc.provider as typeof provider);
     setName(acc.name);
     setEmail(acc.email);
     try {
       const res = await apiFetch<{
         phoneNumber?: string;
+        recoveryEmail?: string;
+        clientId?: string;
+        refreshToken?: string;
         password?: string;
         totpSecret?: string;
         backupCodes?: string;
         webUrl?: string;
       }>(`/api/mail/accounts/${acc.id}/reveal`, { method: 'POST' });
       setPhoneNumber(res.phoneNumber || '');
+      setRecoveryEmail(res.recoveryEmail || '');
+      setClientId(res.clientId || '');
+      setRefreshToken(res.refreshToken || '');
       setPassword(res.password || '');
       setTotpSecret(res.totpSecret || '');
       setBackupCodes(res.backupCodes || '');
       setWebUrl(res.webUrl || '');
     } catch {
       setPhoneNumber('');
+      setRecoveryEmail('');
+      setClientId('');
+      setRefreshToken('');
       setPassword('');
       setTotpSecret('');
       setBackupCodes('');
@@ -258,6 +331,9 @@ export default function MailPage() {
             provider,
             email: email.trim(),
             phoneNumber: phoneNumber.trim(),
+            recoveryEmail: recoveryEmail.trim(),
+            clientId: clientId.trim(),
+            refreshToken: refreshToken.trim(),
             password,
             totpSecret,
             backupCodes,
@@ -268,26 +344,43 @@ export default function MailPage() {
         const res = await apiFetch<{ account: MailAccount }>('/api/mail/accounts', {
           method: 'POST',
           body: JSON.stringify(
-            mode === 'vault'
+            mode === 'oauth'
               ? {
-                  mode: 'vault',
+                  mode: 'oauth',
                   name: name.trim(),
                   provider,
                   email: email.trim(),
-                  phoneNumber: phoneNumber.trim(),
                   password,
+                  phoneNumber: phoneNumber.trim(),
+                  recoveryEmail: recoveryEmail.trim(),
+                  clientId: clientId.trim(),
+                  refreshToken: refreshToken.trim(),
                   totpSecret,
                   backupCodes,
-                  webUrl: webUrl.trim(),
                 }
-              : {
-                  mode: 'imap',
-                  name: name.trim(),
-                  provider,
-                  email: email.trim(),
-                  password,
-                  ...(provider === 'custom' ? { imapHost: imapHost.trim(), smtpHost: smtpHost.trim() } : {}),
-                },
+              : mode === 'vault'
+                ? {
+                    mode: 'vault',
+                    name: name.trim(),
+                    provider,
+                    email: email.trim(),
+                    phoneNumber: phoneNumber.trim(),
+                    recoveryEmail: recoveryEmail.trim(),
+                    password,
+                    totpSecret,
+                    backupCodes,
+                    webUrl: webUrl.trim(),
+                  }
+                : {
+                    mode: 'imap',
+                    name: name.trim(),
+                    provider,
+                    email: email.trim(),
+                    password,
+                    ...(provider === 'custom'
+                      ? { imapHost: imapHost.trim(), smtpHost: smtpHost.trim() }
+                      : {}),
+                  },
           ),
         });
         setSelectedId(res.account.id);
@@ -311,7 +404,7 @@ export default function MailPage() {
 
   async function copyField(
     id: string,
-    field: 'email' | 'phoneNumber' | 'password' | 'backupCodes',
+    field: 'email' | 'phoneNumber' | 'recoveryEmail' | 'password' | 'backupCodes',
   ) {
     setErrorMsg(null);
     if (field === 'email') {
@@ -325,6 +418,7 @@ export default function MailPage() {
 
     const res = await apiFetch<{
       phoneNumber?: string;
+      recoveryEmail?: string;
       password?: string;
       backupCodes?: string;
     }>(`/api/mail/accounts/${id}/reveal`, { method: 'POST' });
@@ -332,9 +426,11 @@ export default function MailPage() {
     const value =
       field === 'phoneNumber'
         ? res.phoneNumber || ''
-        : field === 'backupCodes'
-          ? res.backupCodes || ''
-          : res.password || '';
+        : field === 'recoveryEmail'
+          ? res.recoveryEmail || ''
+          : field === 'backupCodes'
+            ? res.backupCodes || ''
+            : res.password || '';
 
     if (!value) {
       setErrorMsg(`No ${field} saved for this mailbox`);
@@ -359,6 +455,7 @@ export default function MailPage() {
       setToEmail('');
       setSubject('');
       setBodyText('');
+      queryClient.invalidateQueries({ queryKey: ['mail', 'messages', selectedId] });
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Failed to send email');
     } finally {
@@ -389,7 +486,7 @@ export default function MailPage() {
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  acc.status === 'connected' || acc.status === 'vault'
+                  acc.status === 'connected' || acc.status === 'oauth' || acc.status === 'vault'
                     ? 'bg-status-success'
                     : 'bg-status-danger'
                 }`}
@@ -410,30 +507,37 @@ export default function MailPage() {
         </div>
 
         {activeAccount && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-mono text-text-muted truncate max-w-[220px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-mono text-text-muted truncate max-w-[200px] mr-1">
               {activeAccount.email}
             </span>
-            {isImapAccount && (
+            {hasLiveInbox && (
               <>
                 <button
                   onClick={() => setComposeOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium min-h-[34px]"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium min-h-[32px]"
                 >
                   <PenSquare className="w-3.5 h-3.5" /> Compose
                 </button>
                 <button
                   onClick={() => queryClient.invalidateQueries({ queryKey: ['mail', 'messages', selectedId] })}
-                  className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[34px]"
+                  className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[32px]"
                   title="Refresh mailbox"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => openEditModal(activeAccount)}
+                  className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[32px]"
+                  title="Edit credentials"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
                 </button>
               </>
             )}
             <button
               onClick={() => handleDelete(activeAccount.id)}
-              className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[34px]"
+              className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[32px]"
               title="Remove mailbox"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -456,9 +560,9 @@ export default function MailPage() {
           <div className="w-11 h-11 rounded-2xl bg-accent-primary/15 border border-accent-primary/30 text-accent-primary flex items-center justify-center mx-auto">
             <Mail className="w-5 h-5" />
           </div>
-          <div className="text-sm font-medium text-text-primary">No mail accounts saved</div>
+          <div className="text-sm font-medium text-text-primary">No mail accounts connected</div>
           <p className="text-xs text-text-secondary max-w-md mx-auto">
-            Save Outlook, Hotmail, Gmail, Yahoo, or iCloud in your encrypted Vault (with live 2FA codes), or connect Gmail/IMAP directly.
+            Connect Outlook / Hotmail via OAuth2 (Refresh Token + Client ID), Gmail / Yahoo via IMAP App Password, or save credentials in your Vault.
           </p>
           <button
             onClick={openAddModal}
@@ -469,7 +573,6 @@ export default function MailPage() {
         </div>
       ) : activeAccount.status === 'vault' ? (
         <div className="nimbus-card p-3.5 max-w-md space-y-2.5">
-          {/* Compact Header */}
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border-subtle">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-accent-primary/15 border border-accent-primary/30 text-accent-primary flex items-center justify-center shrink-0">
@@ -513,7 +616,6 @@ export default function MailPage() {
             </div>
           </div>
 
-          {/* Compact Live 2FA Bar */}
           <div className="px-3 py-2 rounded-lg bg-bg-secondary border border-accent-primary/30 flex items-center justify-between gap-2">
             {liveTotp ? (
               <>
@@ -568,7 +670,6 @@ export default function MailPage() {
             )}
           </div>
 
-          {/* Compact Quick Copy + Open Webmail */}
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
@@ -637,108 +738,178 @@ export default function MailPage() {
           </div>
         </div>
       ) : (
-        /* Live IMAP Inbox */
-        <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-15rem)] min-h-[500px]">
-          <div
-            className={`md:col-span-5 lg:col-span-4 border-r border-border-subtle flex flex-col min-h-0 ${
-              selectedUid ? 'hidden md:flex' : 'flex'
-            }`}
-          >
-            <div className="p-3 border-b border-border-subtle flex items-center gap-1.5 text-xs">
-              {(['INBOX', 'Sent'] as const).map((f) => (
+        /* Live Inbox (Outlook OAuth2 Graph API or IMAP) */
+        <div className="space-y-2.5">
+          {activeAccount.status === 'oauth' && (
+            <div className="nimbus-card px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-text-secondary">
+                <span className="px-1.5 py-0.5 rounded bg-status-success/15 text-status-success font-medium">
+                  Outlook OAuth2 Live
+                </span>
+                {activeAccount.recoveryEmail && (
+                  <span className="font-mono text-text-muted">Recovery: {activeAccount.recoveryEmail}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
                 <button
-                  key={f}
-                  onClick={() => {
-                    setFolder(f);
-                    setSelectedUid(null);
-                  }}
-                  className={`px-3 py-1.5 rounded-md ${
-                    folder === f ? 'bg-accent-primary/15 text-accent-primary font-medium' : 'text-text-muted'
-                  }`}
+                  type="button"
+                  onClick={() => copyField(activeAccount.id, 'email')}
+                  className="px-2 py-1 rounded bg-bg-secondary border border-border-subtle hover:bg-bg-elevated flex items-center gap-1"
                 >
-                  {f}
+                  {copiedKey === `${activeAccount.id}-email` ? (
+                    <Check className="w-3 h-3 text-status-success" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>Email</span>
                 </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-border-subtle">
-              {messagesQuery.isLoading ? (
-                <div className="p-4 text-xs text-text-muted">Syncing mailbox...</div>
-              ) : messages.length === 0 ? (
-                <div className="p-6 text-center text-xs text-text-muted">No emails found.</div>
-              ) : (
-                messages.map((m) => (
+                {activeAccount.hasPassword && (
                   <button
-                    key={m.uid}
-                    onClick={() => setSelectedUid(m.uid)}
-                    className={`w-full text-left p-3.5 space-y-1 transition-colors ${
-                      m.uid === selectedUid ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
+                    type="button"
+                    onClick={() => copyField(activeAccount.id, 'password')}
+                    className="px-2 py-1 rounded bg-bg-secondary border border-border-subtle hover:bg-bg-elevated flex items-center gap-1"
+                  >
+                    {copiedKey === `${activeAccount.id}-password` ? (
+                      <Check className="w-3 h-3 text-status-success" />
+                    ) : (
+                      <KeyRound className="w-3 h-3" />
+                    )}
+                    <span>Password</span>
+                  </button>
+                )}
+                {activeAccount.recoveryEmail && (
+                  <button
+                    type="button"
+                    onClick={() => copyField(activeAccount.id, 'recoveryEmail')}
+                    className="px-2 py-1 rounded bg-bg-secondary border border-border-subtle hover:bg-bg-elevated flex items-center gap-1"
+                  >
+                    {copiedKey === `${activeAccount.id}-recoveryEmail` ? (
+                      <Check className="w-3 h-3 text-status-success" />
+                    ) : (
+                      <AtSign className="w-3 h-3" />
+                    )}
+                    <span>Recovery</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-16rem)] min-h-[500px]">
+            <div
+              className={`md:col-span-5 lg:col-span-4 border-r border-border-subtle flex flex-col min-h-0 ${
+                selectedUid ? 'hidden md:flex' : 'flex'
+              }`}
+            >
+              <div className="p-3 border-b border-border-subtle flex items-center gap-1.5 text-xs">
+                {(activeAccount.status === 'oauth' ? (['INBOX', 'Sent', 'Junk'] as const) : (['INBOX', 'Sent'] as const)).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => {
+                      setFolder(f);
+                      setSelectedUid(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-md ${
+                      folder === f ? 'bg-accent-primary/15 text-accent-primary font-medium' : 'text-text-muted'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-text-primary truncate">{m.from}</span>
-                      {m.date && (
-                        <span className="text-[10px] text-text-muted shrink-0">
-                          {new Date(m.date).toLocaleDateString()}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-text-secondary truncate">{m.subject}</div>
+                    {f}
                   </button>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`md:col-span-7 lg:col-span-8 flex flex-col min-h-0 ${
-              selectedUid ? 'flex' : 'hidden md:flex'
-            }`}
-          >
-            {!activeEnvelope ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-text-muted">
-                Select an email to read
+                ))}
               </div>
-            ) : (
-              <>
-                <div className="p-4 border-b border-border-subtle bg-bg-secondary/60 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
+
+              <div className="flex-1 overflow-y-auto divide-y divide-border-subtle">
+                {messagesQuery.isLoading ? (
+                  <div className="p-4 text-xs text-text-muted flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Syncing mailbox...
+                  </div>
+                ) : messagesQuery.isError ? (
+                  <div className="p-4 text-xs text-status-danger">
+                    {messagesQuery.error instanceof Error ? messagesQuery.error.message : 'Failed to load messages'}
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-text-muted">No emails found in {folder}.</div>
+                ) : (
+                  messages.map((m) => (
                     <button
-                      onClick={() => setSelectedUid(null)}
-                      className="md:hidden p-1 text-text-secondary hover:text-text-primary"
+                      key={m.uid}
+                      onClick={() => setSelectedUid(m.uid)}
+                      className={`w-full text-left p-3.5 space-y-1 transition-colors ${
+                        m.uid === selectedUid ? 'bg-bg-elevated' : 'hover:bg-bg-secondary/70'
+                      }`}
                     >
-                      <ArrowLeft className="w-4 h-4" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs truncate ${!m.seen ? 'font-semibold text-text-primary' : 'font-medium text-text-secondary'}`}>
+                          {m.from}
+                        </span>
+                        {m.date && (
+                          <span className="text-[10px] text-text-muted shrink-0">
+                            {new Date(m.date).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-text-primary truncate">{m.subject}</div>
+                      {m.preview && (
+                        <div className="text-[11px] text-text-muted truncate">{m.preview}</div>
+                      )}
                     </button>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-text-primary">{activeEnvelope.subject}</div>
-                      <div className="text-xs text-text-secondary mt-0.5 truncate">
-                        From: {activeEnvelope.from}
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div
+              className={`md:col-span-7 lg:col-span-8 flex flex-col min-h-0 ${
+                selectedUid ? 'flex' : 'hidden md:flex'
+              }`}
+            >
+              {!activeEnvelope ? (
+                <div className="flex-1 flex items-center justify-center text-xs text-text-muted">
+                  Select an email to read
+                </div>
+              ) : (
+                <>
+                  <div className="p-4 border-b border-border-subtle bg-bg-secondary/60 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <button
+                        onClick={() => setSelectedUid(null)}
+                        className="md:hidden p-1 text-text-secondary hover:text-text-primary"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                      </button>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-text-primary">{activeEnvelope.subject}</div>
+                        <div className="text-xs text-text-secondary mt-0.5 truncate">
+                          From: {activeEnvelope.from}
+                        </div>
                       </div>
                     </div>
+                    <button
+                      onClick={() => {
+                        const match = activeEnvelope.from.match(/<([^>]+)>/);
+                        setToEmail(match ? match[1] : activeEnvelope.from);
+                        setSubject(`Re: ${activeEnvelope.subject}`);
+                        setComposeOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-bg-elevated border border-border-subtle text-xs text-text-primary shrink-0"
+                    >
+                      Reply
+                    </button>
                   </div>
-                  <button
-                    onClick={() => {
-                      const match = activeEnvelope.from.match(/<([^>]+)>/);
-                      setToEmail(match ? match[1] : activeEnvelope.from);
-                      setSubject(`Re: ${activeEnvelope.subject}`);
-                      setComposeOpen(true);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-bg-elevated border border-border-subtle text-xs text-text-primary shrink-0"
-                  >
-                    Reply
-                  </button>
-                </div>
-                <div className="flex-1 overflow-y-auto p-4">
-                  {bodyQuery.isLoading ? (
-                    <div className="text-xs text-text-muted">Loading email body...</div>
-                  ) : (
-                    <pre className="text-xs font-sans text-text-primary whitespace-pre-wrap break-words leading-relaxed">
-                      {bodyQuery.data?.body || '(Empty message)'}
-                    </pre>
-                  )}
-                </div>
-              </>
-            )}
+                  <div className="flex-1 overflow-y-auto p-4">
+                    {bodyQuery.isLoading ? (
+                      <div className="text-xs text-text-muted flex items-center gap-2">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading email body...
+                      </div>
+                    ) : (
+                      <pre className="text-xs font-sans text-text-primary whitespace-pre-wrap break-words leading-relaxed">
+                        {bodyQuery.data?.body || '(Empty message)'}
+                      </pre>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -762,7 +933,16 @@ export default function MailPage() {
             </div>
 
             {!editingId && (
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-bg-secondary border border-border-subtle text-xs">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-bg-secondary border border-border-subtle text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setMode('oauth')}
+                  className={`py-1.5 rounded-md font-medium ${
+                    mode === 'oauth' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
+                  }`}
+                >
+                  Outlook OAuth2
+                </button>
                 <button
                   type="button"
                   onClick={() => setMode('vault')}
@@ -779,8 +959,23 @@ export default function MailPage() {
                     mode === 'imap' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
                   }`}
                 >
-                  Live IMAP / SMTP
+                  IMAP / SMTP
                 </button>
+              </div>
+            )}
+
+            {mode === 'oauth' && !editingId && (
+              <div>
+                <label className="block text-[11px] text-accent-secondary mb-1">
+                  Quick Paste (paste full user/password/verifyEmail/expiryText block)
+                </label>
+                <textarea
+                  rows={3}
+                  value={quickPaste}
+                  onChange={(e) => applyQuickPaste(e.target.value)}
+                  placeholder="Paste user: ... password: ... verifyEmail: ... expiryText: ..."
+                  className="nimbus-input w-full px-3 py-2 text-[11px] font-mono"
+                />
               </div>
             )}
 
@@ -792,7 +987,7 @@ export default function MailPage() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="WS Outlook"
+                  placeholder="Elena Outlook"
                   className="nimbus-input w-full px-3 py-2 text-xs"
                 />
               </div>
@@ -803,9 +998,6 @@ export default function MailPage() {
                   onChange={(e) => {
                     const val = e.target.value as typeof provider;
                     setProvider(val);
-                    if (!editingId && (val === 'outlook' || val === 'hotmail')) {
-                      setMode('vault');
-                    }
                   }}
                   className="nimbus-input w-full px-3 py-2 text-xs"
                 >
@@ -819,7 +1011,7 @@ export default function MailPage() {
               </div>
             </div>
 
-            <div className={mode === 'vault' || editingId ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-text-secondary mb-1">Email Address</label>
                 <input
@@ -832,7 +1024,19 @@ export default function MailPage() {
                   className="nimbus-input w-full px-3 py-2 text-xs"
                 />
               </div>
-              {(mode === 'vault' || editingId) && (
+              {mode === 'oauth' ? (
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Recovery Email</label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={recoveryEmail}
+                    onChange={(e) => setRecoveryEmail(e.target.value)}
+                    placeholder="otherInfo..."
+                    className="nimbus-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              ) : mode === 'vault' ? (
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">Phone Number</label>
                   <input
@@ -844,10 +1048,48 @@ export default function MailPage() {
                     className="nimbus-input w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
-              )}
+              ) : null}
             </div>
 
-            {mode === 'vault' || editingId ? (
+            {mode === 'oauth' && (
+              <>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Client ID (expiryText / UUID)</label>
+                  <input
+                    type="text"
+                    required
+                    value={clientId}
+                    onChange={(e) => setClientId(e.target.value)}
+                    placeholder="9e5f94bc-e8a4-4e73-b8be-63364c29d753"
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Refresh Token (verifyEmail / M.C509...)</label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={refreshToken}
+                    onChange={(e) => setRefreshToken(e.target.value)}
+                    placeholder="M.C509_BAY..."
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-text-secondary mb-1">Password (optional, saved encrypted)</label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Account password"
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+              </>
+            )}
+
+            {mode === 'vault' && (
               <>
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">Password (encrypted)</label>
@@ -885,9 +1127,7 @@ export default function MailPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-text-secondary mb-1">
-                    Webmail URL (optional)
-                  </label>
+                  <label className="block text-xs text-text-secondary mb-1">Webmail URL (optional)</label>
                   <input
                     type="url"
                     value={webUrl}
@@ -897,7 +1137,9 @@ export default function MailPage() {
                   />
                 </div>
               </>
-            ) : (
+            )}
+
+            {mode === 'imap' && !editingId && (
               <>
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">App Password (IMAP/SMTP)</label>
@@ -943,7 +1185,7 @@ export default function MailPage() {
                 className="px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium flex items-center gap-1.5"
               >
                 {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {editingId ? 'Save Changes' : 'Save'}
+                {editingId ? 'Save Changes' : mode === 'oauth' ? 'Connect Outlook' : 'Save'}
               </button>
             </div>
           </form>
