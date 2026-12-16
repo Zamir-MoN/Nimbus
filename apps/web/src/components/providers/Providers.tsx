@@ -80,6 +80,98 @@ function NimbusStateProvider({ children }: { children: React.ReactNode }) {
 
   const { connected: wsConnected } = useNimbusWebSocket(Boolean(user), handleWsEvent);
 
+  // Silent background data sync (keeps all pages fresh without page reload)
+  useEffect(() => {
+    if (!user) return;
+
+    const syncActive = () => {
+      if (document.visibilityState !== 'visible') return;
+      queryClient.invalidateQueries({
+        type: 'active',
+        refetchType: 'active',
+      });
+    };
+
+    const interval = setInterval(syncActive, 20_000);
+    document.addEventListener('visibilitychange', syncActive);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncActive);
+    };
+  }, [user, queryClient]);
+
+  // Silent app version / deploy auto-updater
+  useEffect(() => {
+    let initialBuildId: string | null = null;
+    let pendingReload = false;
+
+    const isUserBusy = () => {
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT')
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const trySilentReload = () => {
+      if (!pendingReload) return;
+      if (document.visibilityState === 'visible' && isUserBusy()) return;
+      window.location.reload();
+    };
+
+    const checkVersion = async () => {
+      try {
+        const res = await fetch('/nimbus-version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        if (!data.buildId) return;
+
+        if (!initialBuildId) {
+          initialBuildId = data.buildId;
+          return;
+        }
+
+        if (data.buildId !== initialBuildId) {
+          pendingReload = true;
+          trySilentReload();
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    const handleChunkError = (e: ErrorEvent) => {
+      const msg = e.message || '';
+      if (msg.includes('ChunkLoadError') || msg.includes('Loading chunk')) {
+        window.location.reload();
+      }
+    };
+
+    checkVersion();
+    const versionTimer = setInterval(checkVersion, 45_000);
+    const onFocusOrBlur = () => {
+      if (pendingReload) trySilentReload();
+      else if (document.visibilityState === 'visible') checkVersion();
+    };
+
+    document.addEventListener('visibilitychange', onFocusOrBlur);
+    window.addEventListener('blur', onFocusOrBlur, true);
+    window.addEventListener('error', handleChunkError);
+
+    return () => {
+      clearInterval(versionTimer);
+      document.removeEventListener('visibilitychange', onFocusOrBlur);
+      window.removeEventListener('blur', onFocusOrBlur, true);
+      window.removeEventListener('error', handleChunkError);
+    };
+  }, []);
+
   return (
     <NimbusContext.Provider
       value={{
@@ -102,8 +194,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            refetchOnWindowFocus: false,
-            staleTime: 15_000,
+            refetchOnWindowFocus: true,
+            refetchOnReconnect: true,
+            staleTime: 10_000,
           },
         },
       }),
