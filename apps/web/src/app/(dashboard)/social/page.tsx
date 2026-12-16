@@ -15,6 +15,11 @@ import {
   Check,
   KeyRound,
   ShieldCheck,
+  Edit3,
+  Phone,
+  Cookie,
+  FileKey,
+  User,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { usePageEntrance } from '@/lib/gsap';
@@ -56,21 +61,29 @@ export default function SocialPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const [addOpen, setAddOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [mode, setMode] = useState<'vault' | 'graph'>('vault');
   const [platform, setPlatform] = useState<'instagram' | 'facebook'>('instagram');
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [cookieNote, setCookieNote] = useState('');
   const [totpSecret, setTotpSecret] = useState('');
   const [backupCodes, setBackupCodes] = useState('');
   const [pageOrIgId, setPageOrIgId] = useState('');
   const [accessToken, setAccessToken] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  // Live 2FA TOTP state for selected vault account
   const [liveTotp, setLiveTotp] = useState<{ code: string; secondsRemaining: number } | null>(null);
   const [totpUnavailable, setTotpUnavailable] = useState(false);
+  const [vaultPreview, setVaultPreview] = useState<{
+    phoneNumber: string;
+    hasPassword: boolean;
+    hasCookie: boolean;
+    hasBackup: boolean;
+  } | null>(null);
 
   const accountsQuery = useQuery({
     queryKey: ['social', 'accounts'],
@@ -92,9 +105,29 @@ export default function SocialPage() {
   useEffect(() => {
     setLiveTotp(null);
     setTotpUnavailable(false);
+    setVaultPreview(null);
     if (!activeAccount || activeAccount.status !== 'vault') return;
 
     let cancelled = false;
+
+    apiFetch<{
+      phoneNumber?: string;
+      secret?: string;
+      cookieNote?: string;
+      backupCodes?: string;
+    }>(`/api/social/accounts/${activeAccount.id}/reveal`, { method: 'POST' })
+      .then((res) => {
+        if (!cancelled) {
+          setVaultPreview({
+            phoneNumber: res.phoneNumber || '',
+            hasPassword: Boolean(res.secret),
+            hasCookie: Boolean(res.cookieNote),
+            hasBackup: Boolean(res.backupCodes),
+          });
+        }
+      })
+      .catch(() => {});
+
     const fetchTotp = async () => {
       try {
         const res = await apiFetch<{ code: string; secondsRemaining: number }>(
@@ -155,46 +188,109 @@ export default function SocialPage() {
     enabled: Boolean(isGraphAccount && selectedConvId),
   });
 
-  async function handleAdd(e: React.FormEvent) {
-    e.preventDefault();
+  function openAddModal() {
+    setEditingId(null);
+    setMode('vault');
+    setPlatform('instagram');
+    setName('');
+    setHandle('');
+    setPhoneNumber('');
+    setPassword('');
+    setCookieNote('');
+    setTotpSecret('');
+    setBackupCodes('');
+    setPageOrIgId('');
+    setAccessToken('');
+    setModalOpen(true);
+  }
+
+  async function openEditModal(acc: SocialAccount) {
     setErrorMsg(null);
+    setEditingId(acc.id);
+    setMode('vault');
+    setPlatform(acc.platform);
+    setName(acc.name);
+    setHandle(acc.handle || '');
     try {
-      const res = await apiFetch<{ account: SocialAccount }>('/api/social/accounts', {
-        method: 'POST',
-        body: JSON.stringify(
-          mode === 'vault'
-            ? {
-                platform,
-                mode: 'vault',
-                name: name.trim(),
-                handle: handle.trim(),
-                password,
-                cookieNote: cookieNote.trim(),
-                totpSecret: totpSecret.trim(),
-                backupCodes: backupCodes.trim(),
-              }
-            : {
-                platform,
-                mode: 'graph',
-                name: name.trim(),
-                pageOrIgId: pageOrIgId.trim(),
-                accessToken: accessToken.trim(),
-              },
-        ),
-      });
-      setAddOpen(false);
-      setName('');
-      setHandle('');
+      const res = await apiFetch<{
+        phoneNumber?: string;
+        secret?: string;
+        cookieNote?: string;
+        totpSecret?: string;
+        backupCodes?: string;
+      }>(`/api/social/accounts/${acc.id}/reveal`, { method: 'POST' });
+      setPhoneNumber(res.phoneNumber || '');
+      setPassword(res.secret || '');
+      setCookieNote(res.cookieNote || '');
+      setTotpSecret(res.totpSecret || '');
+      setBackupCodes(res.backupCodes || '');
+    } catch {
+      setPhoneNumber('');
       setPassword('');
       setCookieNote('');
       setTotpSecret('');
       setBackupCodes('');
-      setPageOrIgId('');
-      setAccessToken('');
-      setSelectedId(res.account.id);
-      queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
+    }
+    setModalOpen(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSaving(true);
+    try {
+      if (editingId) {
+        await apiFetch(`/api/social/accounts/${editingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            platform,
+            name: name.trim(),
+            handle: handle.trim(),
+            phoneNumber: phoneNumber.trim(),
+            password,
+            cookieNote: cookieNote.trim(),
+            totpSecret: totpSecret.trim(),
+            backupCodes: backupCodes.trim(),
+          }),
+        });
+      } else {
+        const res = await apiFetch<{ account: SocialAccount }>('/api/social/accounts', {
+          method: 'POST',
+          body: JSON.stringify(
+            mode === 'vault'
+              ? {
+                  platform,
+                  mode: 'vault',
+                  name: name.trim(),
+                  handle: handle.trim(),
+                  phoneNumber: phoneNumber.trim(),
+                  password,
+                  cookieNote: cookieNote.trim(),
+                  totpSecret: totpSecret.trim(),
+                  backupCodes: backupCodes.trim(),
+                }
+              : {
+                  platform,
+                  mode: 'graph',
+                  name: name.trim(),
+                  pageOrIgId: pageOrIgId.trim(),
+                  accessToken: accessToken.trim(),
+                },
+          ),
+        });
+        setSelectedId(res.account.id);
+      }
+      setModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['social', 'accounts'] });
+      // Force live TOTP & preview refresh when editing
+      if (editingId) {
+        setSelectedId(null);
+        setTimeout(() => setSelectedId(editingId), 20);
+      }
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Failed to save account');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -207,7 +303,7 @@ export default function SocialPage() {
 
   async function copyAccountField(
     id: string,
-    field: 'handle' | 'secret' | 'cookieNote' | 'backupCodes',
+    field: 'handle' | 'phoneNumber' | 'secret' | 'cookieNote' | 'backupCodes',
   ) {
     if (field === 'handle' && activeAccount?.handle) {
       await navigator.clipboard.writeText(activeAccount.handle);
@@ -217,18 +313,23 @@ export default function SocialPage() {
     }
     const res = await apiFetch<{
       handle: string | null;
+      phoneNumber?: string;
       secret: string;
       cookieNote?: string;
       backupCodes?: string;
     }>(`/api/social/accounts/${id}/reveal`, { method: 'POST' });
+
     const value =
       field === 'handle'
         ? res.handle || ''
-        : field === 'cookieNote'
-          ? res.cookieNote || ''
-          : field === 'backupCodes'
-            ? res.backupCodes || ''
-            : res.secret;
+        : field === 'phoneNumber'
+          ? res.phoneNumber || ''
+          : field === 'cookieNote'
+            ? res.cookieNote || ''
+            : field === 'backupCodes'
+              ? res.backupCodes || ''
+              : res.secret;
+
     if (!value) {
       setErrorMsg(`No ${field === 'cookieNote' ? 'cookie' : field} saved for this account`);
       return;
@@ -265,6 +366,7 @@ export default function SocialPage() {
 
   return (
     <div ref={pageRef} className="space-y-4">
+      {/* Top Account Switcher Bar */}
       <div className="nimbus-card p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
           {accounts.map((acc) => (
@@ -293,7 +395,7 @@ export default function SocialPage() {
           ))}
 
           <button
-            onClick={() => setAddOpen(true)}
+            onClick={openAddModal}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-bg-elevated hover:bg-white/10 text-text-primary border border-border-subtle shrink-0 min-h-[40px]"
           >
             <Plus className="w-3.5 h-3.5" /> Add Instagram / FB
@@ -307,7 +409,7 @@ export default function SocialPage() {
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E1306C]/15 border border-[#E1306C]/30 text-[#E1306C] text-xs font-medium min-h-[36px]"
           >
-            <InstagramLogo className="w-3.5 h-3.5" /> Open Instagram <ExternalLink className="w-3 h-3" />
+            <InstagramLogo className="w-3.5 h-3.5" /> Instagram <ExternalLink className="w-3 h-3" />
           </a>
           <a
             href="https://www.facebook.com/messages/"
@@ -315,29 +417,8 @@ export default function SocialPage() {
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1877F2]/15 border border-[#1877F2]/30 text-[#1877F2] text-xs font-medium min-h-[36px]"
           >
-            <FacebookLogo className="w-3.5 h-3.5" /> Open Facebook <ExternalLink className="w-3 h-3" />
+            <FacebookLogo className="w-3.5 h-3.5" /> Facebook <ExternalLink className="w-3 h-3" />
           </a>
-
-          {activeAccount && (
-            <>
-              {isGraphAccount && (
-                <button
-                  onClick={() => queryClient.invalidateQueries({ queryKey: ['social', 'convs', selectedId] })}
-                  className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-text-secondary hover:text-text-primary min-h-[36px]"
-                  title="Refresh conversations"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                onClick={() => handleDelete(activeAccount.id)}
-                className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[36px]"
-                title="Remove account"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
         </div>
       </div>
 
@@ -362,53 +443,80 @@ export default function SocialPage() {
           </div>
           <div className="text-sm font-medium text-text-primary">No Instagram or Facebook accounts saved</div>
           <p className="text-xs text-text-secondary max-w-md mx-auto">
-            Save your personal Instagram / Facebook credentials encrypted in your NIMBUS vault for 1-click copy &amp; redirect to the official site, or link a Business account via Meta Graph API.
+            Store your Instagram / Facebook username, phone number, password, live 2FA secret key, backup codes, and cookies encrypted in NIMBUS.
           </p>
           <button
-            onClick={() => setAddOpen(true)}
+            onClick={openAddModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium"
           >
             <Plus className="w-4 h-4" /> Add Account
           </button>
         </div>
       ) : activeAccount.status === 'vault' ? (
-        <div className="nimbus-card p-6 sm:p-8 max-w-lg space-y-5">
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-11 h-11 rounded-xl border flex items-center justify-center ${
-                activeAccount.platform === 'instagram'
-                  ? 'bg-[#E1306C]/15 border-[#E1306C]/30 text-[#E1306C]'
-                  : 'bg-[#1877F2]/15 border-[#1877F2]/30 text-[#1877F2]'
-              }`}
-            >
-              {activeAccount.platform === 'instagram' ? (
-                <InstagramLogo className="w-6 h-6" />
-              ) : (
-                <FacebookLogo className="w-6 h-6" />
-              )}
+        <div className="nimbus-card p-5 sm:p-6 max-w-2xl space-y-5">
+          {/* Card Header with Edit & Delete */}
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-border-subtle">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                  activeAccount.platform === 'instagram'
+                    ? 'bg-[#E1306C]/15 border-[#E1306C]/30 text-[#E1306C]'
+                    : 'bg-[#1877F2]/15 border-[#1877F2]/30 text-[#1877F2]'
+                }`}
+              >
+                {activeAccount.platform === 'instagram' ? (
+                  <InstagramLogo className="w-6 h-6" />
+                ) : (
+                  <FacebookLogo className="w-6 h-6" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-text-primary truncate">{activeAccount.name}</h2>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-mono text-text-secondary">
+                  <span>{activeAccount.handle}</span>
+                  {vaultPreview?.phoneNumber && (
+                    <span className="text-accent-secondary">{vaultPreview.phoneNumber}</span>
+                  )}
+                </div>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-text-primary">{activeAccount.name}</h2>
-              <p className="text-xs font-mono text-text-secondary">{activeAccount.handle}</p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openEditModal(activeAccount)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-bg-secondary border border-border-subtle text-xs text-text-primary hover:bg-bg-elevated min-h-[36px]"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(activeAccount.id)}
+                className="p-2 rounded-lg bg-bg-secondary border border-border-subtle text-status-danger hover:bg-status-danger/10 min-h-[36px]"
+                title="Remove account"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
 
           {/* Live 2FA Authenticator */}
           {!totpUnavailable && liveTotp && (
-            <div className="p-4 rounded-xl bg-bg-secondary border border-accent-primary/30 flex items-center justify-between gap-4">
+            <div className="p-4 rounded-xl bg-bg-secondary border border-accent-primary/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-accent-primary/15 text-accent-primary flex items-center justify-center">
+                <div className="w-10 h-10 rounded-lg bg-accent-primary/15 text-accent-primary flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-[11px] text-text-secondary">Live 2FA Code</div>
+                  <div className="text-[11px] text-text-secondary">Live 2FA Authentication Code</div>
                   <div className="text-2xl font-mono font-semibold tracking-[0.2em] text-text-primary">
                     {liveTotp.code.slice(0, 3)} {liveTotp.code.slice(3)}
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs font-mono text-accent-secondary w-8 text-right">
+              <div className="flex items-center justify-between sm:justify-end gap-3">
+                <span className="text-xs font-mono text-accent-secondary">
                   {liveTotp.secondsRemaining}s
                 </span>
                 <button
@@ -418,84 +526,100 @@ export default function SocialPage() {
                     setCopiedKey(`${activeAccount.id}-totp`);
                     setTimeout(() => setCopiedKey(null), 1500);
                   }}
-                  className="px-3 py-2 rounded-lg bg-accent-primary/15 text-accent-primary text-xs font-medium flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-lg bg-accent-primary/15 text-accent-primary text-xs font-medium flex items-center gap-1.5 min-h-[38px]"
                 >
                   {copiedKey === `${activeAccount.id}-totp` ? (
                     <Check className="w-3.5 h-3.5" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span>Copy Code</span>
+                  <span>Copy 2FA Code</span>
                 </button>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {/* Quick Copy Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'handle')}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-handle` ? (
                 <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <User className="w-3.5 h-3.5 text-text-secondary" />
               )}
-              <span>Username</span>
+              <span>Copy Username</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'phoneNumber')}
+              disabled={!vaultPreview?.phoneNumber}
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated disabled:opacity-40 min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-phoneNumber` ? (
+                <Check className="w-3.5 h-3.5 text-status-success" />
+              ) : (
+                <Phone className="w-3.5 h-3.5 text-text-secondary" />
+              )}
+              <span>Copy Number</span>
             </button>
 
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'secret')}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              disabled={vaultPreview ? !vaultPreview.hasPassword : false}
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated disabled:opacity-40 min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-secret` ? (
                 <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <KeyRound className="w-3.5 h-3.5" />
+                <KeyRound className="w-3.5 h-3.5 text-text-secondary" />
               )}
-              <span>Password</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => copyAccountField(activeAccount.id, 'cookieNote')}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
-            >
-              {copiedKey === `${activeAccount.id}-cookieNote` ? (
-                <Check className="w-3.5 h-3.5 text-status-success" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              <span>Cookie</span>
+              <span>Copy Password</span>
             </button>
 
             <button
               type="button"
               onClick={() => copyAccountField(activeAccount.id, 'backupCodes')}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated min-h-[42px]"
+              disabled={vaultPreview ? !vaultPreview.hasBackup : false}
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated disabled:opacity-40 min-h-[42px]"
             >
               {copiedKey === `${activeAccount.id}-backupCodes` ? (
                 <Check className="w-3.5 h-3.5 text-status-success" />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <FileKey className="w-3.5 h-3.5 text-text-secondary" />
               )}
-              <span>Backup</span>
+              <span>Backup Codes</span>
             </button>
-          </div>
 
-          <a
-            href={getDirectUrl(activeAccount.platform)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium hover:opacity-90 min-h-[44px]"
-          >
-            <span>
-              Open Real {activeAccount.platform === 'instagram' ? 'Instagram' : 'Facebook'}
-            </span>
-            <ExternalLink className="w-4 h-4" />
-          </a>
+            <button
+              type="button"
+              onClick={() => copyAccountField(activeAccount.id, 'cookieNote')}
+              disabled={vaultPreview ? !vaultPreview.hasCookie : false}
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-bg-secondary border border-border-subtle text-xs font-medium hover:bg-bg-elevated disabled:opacity-40 min-h-[42px]"
+            >
+              {copiedKey === `${activeAccount.id}-cookieNote` ? (
+                <Check className="w-3.5 h-3.5 text-status-success" />
+              ) : (
+                <Cookie className="w-3.5 h-3.5 text-text-secondary" />
+              )}
+              <span>Copy Cookie</span>
+            </button>
+
+            <a
+              href={getDirectUrl(activeAccount.platform)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium hover:opacity-90 min-h-[42px]"
+            >
+              <span>Open {activeAccount.platform === 'instagram' ? 'Instagram' : 'Facebook'}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
       ) : (
         <div className="nimbus-card overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-16rem)] min-h-[460px]">
@@ -539,11 +663,29 @@ export default function SocialPage() {
               </div>
             ) : (
               <>
-                <div className="px-4 py-2.5 border-b border-border-subtle bg-bg-secondary/60 flex items-center gap-2.5">
-                  <button onClick={() => setSelectedConvId(null)} className="md:hidden p-1 text-text-secondary">
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div className="text-sm font-medium text-text-primary">{activeConv.name}</div>
+                <div className="px-4 py-2.5 border-b border-border-subtle bg-bg-secondary/60 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <button onClick={() => setSelectedConvId(null)} className="md:hidden p-1 text-text-secondary">
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                    <div className="text-sm font-medium text-text-primary">{activeConv.name}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => queryClient.invalidateQueries({ queryKey: ['social', 'convs', selectedId] })}
+                      className="p-1.5 rounded-md text-text-secondary hover:text-text-primary"
+                      title="Refresh"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(activeAccount.id)}
+                      className="p-1.5 rounded-md text-status-danger hover:bg-status-danger/10"
+                      title="Remove"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
                   {(messagesQuery.data?.messages ?? []).map((m) => (
@@ -589,36 +731,46 @@ export default function SocialPage() {
         </div>
       )}
 
-      {addOpen && (
+      {/* Add / Edit Modal */}
+      {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/60" onClick={() => setAddOpen(false)} />
+          <div className="fixed inset-0 bg-black/60" onClick={() => setModalOpen(false)} />
           <form
-            onSubmit={handleAdd}
+            onSubmit={handleSave}
             autoComplete="off"
-            className="relative w-full max-w-md nimbus-card bg-bg-elevated p-5 space-y-3.5 z-10"
+            className="relative w-full max-w-md max-h-[90vh] overflow-y-auto nimbus-card bg-bg-elevated p-5 space-y-3.5 z-10"
           >
-            <h3 className="text-sm font-semibold text-text-primary">Add Instagram / Facebook</h3>
-
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-bg-secondary border border-border-subtle text-xs">
-              <button
-                type="button"
-                onClick={() => setMode('vault')}
-                className={`py-1.5 rounded-md font-medium ${
-                  mode === 'vault' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
-                }`}
-              >
-                Vault &amp; Redirect
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('graph')}
-                className={`py-1.5 rounded-md font-medium ${
-                  mode === 'graph' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
-                }`}
-              >
-                Meta Graph API
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-text-primary">
+                {editingId ? 'Edit Account' : 'Add Instagram / Facebook'}
+              </h3>
+              <button type="button" onClick={() => setModalOpen(false)} className="text-text-muted hover:text-text-primary">
+                <X className="w-4 h-4" />
               </button>
             </div>
+
+            {!editingId && (
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-bg-secondary border border-border-subtle text-xs">
+                <button
+                  type="button"
+                  onClick={() => setMode('vault')}
+                  className={`py-1.5 rounded-md font-medium ${
+                    mode === 'vault' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
+                  }`}
+                >
+                  Vault &amp; Redirect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('graph')}
+                  className={`py-1.5 rounded-md font-medium ${
+                    mode === 'graph' ? 'bg-accent-primary text-bg-primary' : 'text-text-secondary'
+                  }`}
+                >
+                  Meta Graph API
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -645,34 +797,47 @@ export default function SocialPage() {
               </div>
             </div>
 
-            {mode === 'vault' ? (
+            {mode === 'vault' || editingId ? (
               <>
-                <div>
-                  <label className="block text-xs text-text-secondary mb-1">Username / Email</label>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="off"
-                    value={handle}
-                    onChange={(e) => setHandle(e.target.value)}
-                    placeholder="@yourhandle or email"
-                    className="nimbus-input w-full px-3 py-2 text-xs"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-text-secondary mb-1">Username / Email</label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="off"
+                      value={handle}
+                      onChange={(e) => setHandle(e.target.value)}
+                      placeholder="@yourhandle"
+                      className="nimbus-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-text-secondary mb-1">Phone Number</label>
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="+258863153302"
+                      className="nimbus-input w-full px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-text-secondary mb-1">Password (encrypted in DB)</label>
+                  <label className="block text-xs text-text-secondary mb-1">Password (encrypted)</label>
                   <input
-                    type="password"
-                    autoComplete="new-password"
+                    type="text"
+                    autoComplete="off"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Account password (optional if adding cookie)"
-                    className="nimbus-input w-full px-3 py-2 text-xs"
+                    placeholder="Account password"
+                    className="nimbus-input w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">
-                    2FA Secret Key (optional, generates live 6-digit codes)
+                    2FA Secret Key (Base32, live 6-digit codes)
                   </label>
                   <input
                     type="text"
@@ -735,11 +900,16 @@ export default function SocialPage() {
             )}
 
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAddOpen(false)} className="px-3 py-2 text-xs text-text-secondary">
+              <button type="button" onClick={() => setModalOpen(false)} className="px-3 py-2 text-xs text-text-secondary">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium">
-                Save
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-lg bg-accent-primary text-bg-primary text-xs font-medium flex items-center gap-1.5"
+              >
+                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {editingId ? 'Save Changes' : 'Save'}
               </button>
             </div>
           </form>
