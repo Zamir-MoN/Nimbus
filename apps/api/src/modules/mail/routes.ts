@@ -118,6 +118,94 @@ async function refreshMicrosoftGraphToken(clientId: string, refreshToken: string
   };
 }
 
+function sanitizeEmailHtml(html: string): string {
+  const cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  if (/<head[\s>]/i.test(cleaned)) {
+    return cleaned.replace(/<head([^>]*)>/i, '<head$1><base target="_blank" />');
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank" /><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:16px;color:#111827;background:#ffffff;line-height:1.5;word-break:break-word;}img{max-width:100%;height:auto;}</style></head><body>${cleaned}</body></html>`;
+}
+
+function decodeQuotedPrintable(input: string): string {
+  const unfolded = input.replace(/=\r?\n/g, '');
+  const bytes: number[] = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    if (
+      unfolded[i] === '=' &&
+      i + 2 < unfolded.length &&
+      /^[0-9a-fA-F]{2}$/.test(unfolded.slice(i + 1, i + 3))
+    ) {
+      bytes.push(parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const code = unfolded.charCodeAt(i);
+      if (code < 128) {
+        bytes.push(code);
+      } else {
+        for (const b of Buffer.from(unfolded[i], 'utf8')) bytes.push(b);
+      }
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function decodeMimeTransfer(body: string, encoding: string): string {
+  const enc = encoding.trim().toLowerCase();
+  if (enc === 'base64') {
+    const clean = body.replace(/\s+/g, '');
+    return Buffer.from(clean, 'base64').toString('utf8');
+  }
+  if (enc === 'quoted-printable') {
+    return decodeQuotedPrintable(body);
+  }
+  return body;
+}
+
+function extractMimeParts(rawMime: string): { text: string; html: string } {
+  const sepMatch = rawMime.match(/\r?\n\r?\n/);
+  if (!sepMatch || sepMatch.index === undefined) {
+    return { text: rawMime.trim(), html: '' };
+  }
+
+  const rawHeaders = rawMime.slice(0, sepMatch.index);
+  const rawBody = rawMime.slice(sepMatch.index + sepMatch[0].length);
+  const unfoldedHeaders = rawHeaders.replace(/\r?\n[ \t]+/g, ' ');
+
+  const ctMatch = unfoldedHeaders.match(/^content-type:\s*([^\r\n]+)/im);
+  const cteMatch = unfoldedHeaders.match(/^content-transfer-encoding:\s*([^\r\n]+)/im);
+  const contentType = (ctMatch?.[1] || 'text/plain').toLowerCase();
+  const encoding = cteMatch?.[1] || '';
+
+  if (contentType.includes('multipart/')) {
+    const boundaryMatch = ctMatch?.[1].match(/boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
+    const boundary = boundaryMatch?.[1] || boundaryMatch?.[2];
+    if (boundary) {
+      const parts = rawBody.split(`--${boundary}`);
+      let text = '';
+      let html = '';
+      for (const part of parts) {
+        const trimmed = part.trim();
+        if (!trimmed || trimmed === '--' || trimmed.startsWith('--')) continue;
+        const sub = extractMimeParts(part.replace(/^\r?\n/, ''));
+        if (sub.text && !text) text = sub.text;
+        if (sub.html && !html) html = sub.html;
+      }
+      return { text, html };
+    }
+  }
+
+  const decoded = decodeMimeTransfer(rawBody, encoding).trim();
+  if (contentType.includes('text/html')) {
+    return { text: '', html: decoded };
+  }
+  if (contentType.includes('text/plain')) {
+    return { text: decoded, html: '' };
+  }
+  return { text: '', html: '' };
+}
+
 function stripHtmlToReadable(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, '')
@@ -675,10 +763,11 @@ router.get('/accounts/:id/messages/:uid', requireAuth, async (req, res, next) =>
         bodyPreview?: string;
       };
       const content = msg.body?.content || msg.bodyPreview || '';
-      const textBody =
-        msg.body?.contentType?.toLowerCase() === 'html' ? stripHtmlToReadable(content) : content;
+      const isHtml = msg.body?.contentType?.toLowerCase() === 'html';
+      const textBody = isHtml ? stripHtmlToReadable(content) : content;
+      const htmlBody = isHtml ? sanitizeEmailHtml(content) : null;
 
-      res.json({ uid: rawUid, body: textBody.slice(0, 50_000) });
+      res.json({ uid: rawUid, body: textBody.slice(0, 50_000), html: htmlBody });
       return;
     }
 
@@ -708,10 +797,11 @@ router.get('/accounts/:id/messages/:uid', requireAuth, async (req, res, next) =>
       throw new AppError(502, `Failed to read email: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    const splitIdx = rawText.search(/\r?\n\r?\n/);
-    const body = splitIdx !== -1 ? rawText.slice(splitIdx + 2).trim() : rawText;
+    const { text, html } = extractMimeParts(rawText);
+    const cleanText = text || (html ? stripHtmlToReadable(html) : rawText);
+    const cleanHtml = html ? sanitizeEmailHtml(html) : null;
 
-    res.json({ uid: String(uid), body: body.slice(0, 50_000) });
+    res.json({ uid: String(uid), body: cleanText.slice(0, 50_000), html: cleanHtml });
   } catch (err) {
     next(err);
   }

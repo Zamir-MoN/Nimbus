@@ -79,6 +79,7 @@ export default function MailPage() {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'rich' | 'text'>('rich');
 
   // Add / Edit Account Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -198,7 +199,7 @@ export default function MailPage() {
   const bodyQuery = useQuery({
     queryKey: ['mail', 'body', selectedId, folder, selectedUid],
     queryFn: () =>
-      apiFetch<{ uid: string; body: string }>(
+      apiFetch<{ uid: string; body: string; html?: string | null }>(
         `/api/mail/accounts/${selectedId}/messages/${encodeURIComponent(selectedUid!)}?folder=${encodeURIComponent(folder)}`,
       ),
     enabled: Boolean(hasLiveInbox && selectedUid),
@@ -887,23 +888,41 @@ export default function MailPage() {
                         </div>
                       </div>
                     </div>
-                    <button
-                      onClick={() => {
-                        const match = activeEnvelope.from.match(/<([^>]+)>/);
-                        setToEmail(match ? match[1] : activeEnvelope.from);
-                        setSubject(`Re: ${activeEnvelope.subject}`);
-                        setComposeOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-bg-elevated border border-border-subtle text-xs text-text-primary shrink-0"
-                    >
-                      Reply
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {bodyQuery.data?.html && (
+                        <button
+                          type="button"
+                          onClick={() => setViewMode((v) => (v === 'rich' ? 'text' : 'rich'))}
+                          className="px-2.5 py-1.5 rounded-lg bg-bg-secondary border border-border-subtle text-[11px] text-text-secondary hover:text-text-primary"
+                        >
+                          {viewMode === 'rich' ? 'Plain Text' : 'Rich View'}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          const match = activeEnvelope.from.match(/<([^>]+)>/);
+                          setToEmail(match ? match[1] : activeEnvelope.from);
+                          setSubject(`Re: ${activeEnvelope.subject}`);
+                          setComposeOpen(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-bg-elevated border border-border-subtle text-xs text-text-primary shrink-0"
+                      >
+                        Reply
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 overflow-y-auto p-4">
                     {bodyQuery.isLoading ? (
                       <div className="text-xs text-text-muted flex items-center gap-2">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading email body...
                       </div>
+                    ) : viewMode === 'rich' && bodyQuery.data?.html ? (
+                      <iframe
+                        title={activeEnvelope.subject}
+                        srcDoc={bodyQuery.data.html}
+                        sandbox="allow-popups allow-popups-to-escape-sandbox"
+                        className="w-full h-full min-h-[420px] rounded-lg bg-white border border-border-subtle"
+                      />
                     ) : (
                       <pre className="text-xs font-sans text-text-primary whitespace-pre-wrap break-words leading-relaxed">
                         {bodyQuery.data?.body || '(Empty message)'}
